@@ -1,0 +1,16 @@
+# Exemple fictici. Els trajectes són minuts. Dilluns és 1.
+casa_centre = 0
+escola_centre = 10
+casa_escola = 10
+entrada = "08:30"
+eixida = "16:00"
+portar = []
+arreplegar = []
+sense_escola = []
+gimnas_laborables = ["07:00","20:00"]
+gimnas_cap_setmana = ["10:00","13:00"]
+bloc_gimnas = 45
+marge_escola = 5
+minim_buit = 20
+descans_entre_classes = 15
+finestra_propostes = ["07:00","20:00"]

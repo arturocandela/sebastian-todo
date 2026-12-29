@@ -1,0 +1,28 @@
+# Privacitat de Sebastian Todo
+
+Sebastian Todo és programari d’execució local. Qui l’instal·la configura els comptes, els clients OAuth, les ferramentes i els destinataris. No hi ha un servidor central del projecte que reculla les dades de les instal·lacions.
+
+## Dades i finalitats
+
+| Permís delegat | Finalitat |
+|---|---|
+| Google Calendar · `calendar.calendarlist.readonly` | Mostrar en la terminal els calendaris disponibles i guardar la selecció local. |
+| Google Calendar · `calendar.events.freebusy` | Consultar els intervals d’ocupació i calcular disponibilitat. |
+| Google Calendar · `calendar.app.created` | Crear un calendari secundari i escriure-hi blocs confirmats. El permís de Google cobrix els calendaris creats per l’aplicació. El programa fixa un sol identificador de destinació. |
+| Microsoft Graph · `Files.ReadWrite.AppFolder` | Llegir i actualitzar todo.txt dins de la carpeta de l’aplicació en OneDrive personal. |
+
+La selecció local de calendaris limita les consultes del programa. Els permisos de llista i disponibilitat de Google poden cobrir altres calendaris accessibles. La consulta d’ocupació no demana descripcions, assistents ni ubicacions. Els blocs nous inclouen títol i hores. La identitat del compte pot aparéixer als identificadors locals.
+
+## Destinataris
+
+Les biblioteques OAuth contacten amb Google o Microsoft per a identificar el compte i renovar credencials. Les peticions a Calendar i OneDrive arriben als proveïdors corresponents. El projecte no incorpora publicitat, analítica ni entrenament de models.
+
+Si connectes un client MCP, les respostes de les ferramentes poden arribar al client i al seu proveïdor d’IA, inclosos títols de tasques, dates, intervals i propostes. La configuració de reserva del client pot canviar el proveïdor. Telegram pot rebre resums, confirmacions i títols quan s’activa la integració. Les rutines locals no invoquen un model. Revisa la retenció de cada servei abans d’activar-lo. No utilitzes dades sensibles en títols.
+
+## Conservació, control i eliminació
+
+La instal·lació guarda informació sota `~/.local/share/sebastian-suite/`. La carpeta todo conté la memòria cau de Microsoft, identificadors, una instantània i la còpia anterior a l’última escriptura. La carpeta agenda conté credencials, calendaris seleccionats, destinació i propostes. Les propostes deixen de ser vàlides en 24 hores i es netegen en operacions posteriors. La resta de fitxers persistixen fins que es reemplacen o eliminen. Els permisos locals restringixen l’accés però no xifren el contingut.
+
+Per a desvincular un compte, pausa les rutines, desconnecta el servidor MCP, revoca el consentiment des de [Google](https://myaccount.google.com/connections) o [Microsoft](https://account.live.com/consent/Manage) i elimina les dades locals corresponents després de revisar les còpies que necessites. Revocar l’accés no esborra els fitxers ni les cites del núvol. Gestiona’ls des del servei d’origen. Revisa també els historials de l’agent, les còpies i els missatges.
+
+Per a consultes generals sobre el codi usa les incidències del repositori sense adjuntar dades personals. Si utilitzes una instal·lació de tercers, consulta la persona responsable del desplegament per a exercir el control de les dades que conserve.

@@ -1,0 +1,32 @@
+# Sebastian Todo
+
+Dos servidors MCP locals per a gestionar un fitxer Todo.txt de OneDrive personal i preparar reserves en Google Calendar. Es poden usar per separat des de la terminal o junts amb un client MCP com Hermes Agent.
+
+**Exemple.** Una tasca com `(B) Revisar el disseny +Demo plan:2030-04-02 due:2030-04-04 est:45m` té una data prevista i un termini diferents. El planificador calcula intervals lliures. Per a reservar un interval cal una proposta i una confirmació.
+
+## Comença amb les proves
+
+En Linux, amb Bash i [uv](https://docs.astral.sh/uv/), executa des de l’arrel del repositori
+
+```bash
+bash scripts/install.sh
+```
+
+L’instal·lador prepara dos entorns Python 3.12 i executa les proves amb dades fictícies. No registra comptes, no crea rutines ni necessita credencials. Per a repetir les proves, usa `bash scripts/test.sh`.
+
+| Component | Què fa |
+|---|---|
+| [todo](todo/) | Llig i actualitza tasques amb Microsoft Graph. Detecta duplicats i comprova canvis de versió. |
+| [agenda](agenda/) | Consulta ocupació, calcula buits i gestiona propostes d’un sol bloc. |
+| [hermes](hermes/) | Conté instruccions genèriques i tres resums opcionals per Telegram. |
+| [Guia](docs/setup.md) | Configuració OAuth, ferramentes MCP i proves de funcionament. |
+| [Privacitat](docs/privacy.md) | Dades, permisos, destinataris, retenció i eliminació. |
+| [Seguretat](SECURITY.md) | Límits de confiança i incidències. |
+
+## Què cal saber abans de connectar un compte
+
+Cada instal·lació utilitza els seus propis clients OAuth. Els servidors es comuniquen per entrada i eixida estàndard. L’autorització de Google obri temporalment un receptor local. Les dades d’execució es guarden fora del repositori.
+
+Todo comença en mode de lectura. L’agenda pot crear un calendari secundari dedicat. El planificador treballa amb intervals d’ocupació i no sol·licita el text de les cites existents. No es pot inferir el motiu d’una ocupació a partir de l’horari.
+
+La distribució pública usa configuracions d’exemple, rutes d’estat independents i filtres escolars desactivats per defecte. No s’ha d’instal·lar damunt d’un desplegament privat. El codi del client d’IA, Hermes i els serveis de tercers són dependències externes.
