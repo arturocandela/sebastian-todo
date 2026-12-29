@@ -23,7 +23,7 @@ def save(name, data):
 
 
 WRITE = SCOPES + ["https://www.googleapis.com/auth/calendar.app.created"]
-NAME = "🦀 Sebastian · Pla"
+NAME = "🦀 Sebastian"
 
 
 def login(path, write=False):
@@ -105,7 +105,7 @@ def verify():
     ):
         sys.exit("Revisa autorització i calendaris")
     print(
-        "OK · renovació OAuth i lectura dels quatre calendaris. No s’ha escrit cap cita."
+        f"OK · renovació OAuth i lectura de {len(check['calendaris'])} calendaris. No s’ha escrit cap cita."
     )
 
 
@@ -478,7 +478,7 @@ def commit(file, p, start, end):
 
 
 async def calendar_confirm(codi: str, ctx: Any) -> dict:
-    """Demana aprovació humana una vegada per a un codi de calendar_propose. PROVA simula sense Google. No reintentes si es denega o falla. Només confirma si estat és guardat."""
+    """Demana una única aprovació humana MCP per a un codi de calendar_propose. No demanes confirmació prèvia redundant. PROVA simula sense Google. No reintentes si es denega o falla. L’estat guardat acredita aprovació humana i escriptura."""
     trial = codi == "PROVA"
     if trial:
         message = "PROVA sense escriptura · 10:00–11:00 · Europe/Madrid · Simular aprovació? No es crearà cap esdeveniment."
@@ -504,6 +504,8 @@ async def calendar_confirm(codi: str, ctx: Any) -> dict:
     except Exception:
         return {
             "estat": "sense confirmació",
+            "aprovacio_humana": "no_confirmada",
+            "escriptura": False,
             "missatge": "No s’ha escrit res. Revisa el suport MCP o usa el terminal. No reintentes automàticament.",
         }
     if trial:
@@ -515,23 +517,36 @@ async def calendar_confirm(codi: str, ctx: Any) -> dict:
                     file.unlink()
             return {
                 "estat": "denegat",
+                "aprovacio_humana": "denegada",
+                "escriptura": False,
                 "missatge": "Sense reserva. No tornes a preguntar.",
             }
         return {
             "estat": "cancel·lat",
+            "aprovacio_humana": "no_confirmada",
+            "escriptura": False,
             "missatge": "No s’ha escrit res. La proposta pot continuar pendent. No reintentes.",
         }
     try:
         await anyio.to_thread.run_sync(commit, file, p, start, end)
     except CommitError as exc:
-        return {"estat": "sense verificar", "missatge": str(exc)}
+        return {
+            "estat": "sense verificar",
+            "aprovacio_humana": "acceptada",
+            "escriptura": None,
+            "missatge": str(exc),
+        }
     except Exception:
         return {
             "estat": "incert",
+            "aprovacio_humana": "acceptada",
+            "escriptura": None,
             "missatge": "Comprova el calendari abans de repetir.",
         }
     return {
         "estat": "guardat",
+        "aprovacio_humana": "acceptada",
+        "escriptura": True,
         "codi": codi,
         "data": p["day"],
         "hora": p["hour"],

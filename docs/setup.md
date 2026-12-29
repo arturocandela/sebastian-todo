@@ -32,7 +32,15 @@ El control de lectura és local. El permís delegat de Microsoft permet escriure
 
 ## Google Calendar
 
-Activa Calendar API en un projecte propi. Configura el públic OAuth i crea un client d’escriptori. Guarda el JSON fora del clon, en un directori privat. Consulta els [permisos de Google](https://developers.google.com/workspace/calendar/api/auth) i la [configuració de públic](https://support.google.com/cloud/answer/15549945).
+**Per a ús exclusivament personal, es recomana [Personal Mode de Google OAuth](https://console.cloud.google.com/auth/overview/personal).** Crea un projecte nou amb el compte que autoritzarà l’aplicació i un client de tipus Desktop app. El mode personal limita l’autorització al compte creador i evita la caducitat especial de set dies de les aplicacions External en proves, sense obligar a verificar la marca. No es pot convertir un projecte External existent a Personal Mode. Consulta la [guia oficial del mode personal](https://support.google.com/cloud/answer/15544987) i la [configuració de públic](https://support.google.com/cloud/answer/15549945).
+
+Activa Calendar API en el projecte i guarda el JSON del client fora del clon, en un directori privat. Si uses un projecte External, revisa l'estat de publicació i les [excepcions de verificació](https://support.google.com/cloud/answer/13464323). No compartisques el client ni els tokens.
+
+Els [permisos de Google](https://developers.google.com/workspace/calendar/api/auth) que sol·licita el programa són:
+
+- `calendar.calendarlist.readonly`: enumerar els calendaris.
+- `calendar.events.freebusy`: consultar la disponibilitat.
+- `calendar.app.created`: crear calendaris secundaris i gestionar els seus esdeveniments, només quan s’autoritza l’escriptura. No cal concedir accés complet a Calendar.
 
 ```bash
 chmod 600 "$HOME/calendar-client.json"
@@ -52,7 +60,13 @@ agenda/.venv/bin/python agenda/agenda.py verify
 agenda/.venv/bin/python agenda/agenda.py free "$(date +%F)" 7
 ```
 
-Confirma amb `CREA` per crear el calendari secundari una sola vegada. Verificar força una renovació actual i comprova la lectura. Si cal renovar el consentiment, repetix login-plan. Consultar periòdicament el calendari no allarga un consentiment de prova caducat.
+Confirma amb `CREA` per crear el calendari secundari 🦀 Sebastian una sola vegada. Verificar força una renovació actual i comprova la lectura, no l’escriptura. Si cal renovar el consentiment, repetix login-plan. Consultar periòdicament el calendari no allarga un consentiment de prova caducat. El mode personal elimina eixe límit especial, no altres causes de revocació o caducitat.
+
+### Migració des d’un projecte OAuth anterior
+
+No substituïsques les credencials d’una instal·lació que funciona sense preparar una còpia i provar el projecte nou de manera aïllada. Un client d’un altre projecte pot consultar la disponibilitat del calendari antic però no poder-hi escriure amb `calendar.app.created`. Si ocorre, crea un calendari nou amb el client nou i conserva l’antic com a font de disponibilitat (rol opcional sebastian). No amplies els permisos OAuth per a evitar esta limitació.
+
+Pausa el client MCP i les rutines abans de canviar les credencials i la selecció activa. Comprova la renovació, la disponibilitat de tots els calendaris i una reserva de prova amb aprovació humana. Conserva el projecte anterior i les còpies fins que hages verificat la renovació a llarg termini. No publiques les dades de migració.
 
 Copia els fitxers `agenda/*.example.toml` com a `planning.toml` i `calendari_escolar.toml` dins d’agenda per a personalitzar-los. No puges les còpies. Els extrems de les vacances són inclusius. El filtre opcional compara la jornada completa amb un patró setmanal. Una reunió coincident pot quedar oculta. Revisa els intervals omesos abans de reservar. La consulta busy conserva els intervals originals.
 
@@ -68,7 +82,7 @@ hermes -p sebastian mcp test agenda_google
 
 Usa `calendar_busy` per a veure els intervals i `calendar_free` per a planificar. Prova `calendar_confirm` amb el codi `PROVA` dos vegades, denegant i acceptant. Si la interfície no demana aprovació humana, no habilites la ferramenta per a reserves reals.
 
-`calendar_propose` prepara una proposta durant 24 hores. `calendar_confirm` demana una resposta MCP i torna a comprovar disponibilitat. També pots executar `agenda/.venv/bin/python agenda/agenda.py` amb `pending`, `approve CODI` o `reject CODI`. Davant una resposta incerta, comprova el calendari abans de repetir. La modificació i la cancel·lació de cites existents es fan en Google Calendar.
+`calendar_propose` prepara una proposta durant 24 hores. `calendar_confirm` demana una única aprovació humana MCP i torna a comprovar disponibilitat. No cal una confirmació addicional del model. Una resposta amb estat guardat, aprovacio_humana acceptada i escriptura true acredita que el bloc s’ha guardat; escriptura false indica que no s’ha escrit i null que no es pot confirmar el resultat. També pots executar `agenda/.venv/bin/python agenda/agenda.py` amb `pending`, `approve CODI` o `reject CODI`. Davant una resposta incerta, comprova el calendari abans de repetir. La modificació i la cancel·lació de cites existents es fan en Google Calendar.
 
 ## Rutines opcionals
 

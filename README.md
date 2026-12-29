@@ -27,7 +27,7 @@ L’instal·lador prepara dos entorns Python 3.12 i executa les proves amb dades
 
 ## Què cal saber abans de connectar un compte
 
-Cada instal·lació utilitza els seus propis clients OAuth. Els servidors es comuniquen per entrada i eixida estàndard. L’autorització de Google obri temporalment un receptor local. Les dades d’execució es guarden fora del repositori.
+Cada instal·lació utilitza els seus propis clients OAuth. Per a ús individual es recomana [Personal Mode de Google OAuth](docs/setup.md#google-calendar). Els servidors es comuniquen per entrada i eixida estàndard. L’autorització de Google obri temporalment un receptor local. Les dades d’execució es guarden fora del repositori.
 
 Todo comença en mode de lectura. L’agenda pot crear un calendari secundari dedicat. El planificador treballa amb intervals d’ocupació i no sol·licita el text de les cites existents. No es pot inferir el motiu d’una ocupació a partir de l’horari.
 

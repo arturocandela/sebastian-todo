@@ -186,9 +186,10 @@ async def simulate():
             await s.initialize()
             for a in ("decline", "accept", "cancel"):
                 res = await s.call_tool("calendar_confirm", {"codi": "PROVA"})
-                assert (
-                    not res.isError and json.loads(res.content[0].text)["resposta"] == a
-                ), res
+                assert not res.isError, res
+                assert json.loads(res.content[0].text) == {
+                    "estat": "simulació", "resposta": a, "escriptura": False
+                }, res
             assert not (
                 Path(home) / ".local/share/sebastian-suite/agenda/target.json"
             ).exists()
@@ -221,9 +222,21 @@ async def simulate():
             assert len(inserted) == n + int(action == "accept"), res
             if action == "accept":
                 assert res["estat"] == "guardat", res
+                assert res["aprovacio_humana"] == "acceptada"
+                assert res["escriptura"] is True
                 assert "error" in await agenda.calendar_confirm(code, ctx)
-            if action == "decline":
+            elif action == "decline":
                 assert not agenda.path(code).exists()
+                assert res["estat"] == "denegat"
+                assert res["aprovacio_humana"] == "denegada"
+                assert res["escriptura"] is False
+            elif action == "conflict":
+                assert res["estat"] == "sense verificar"
+                assert res["aprovacio_humana"] == "acceptada"
+                assert res["escriptura"] is None
+            else:
+                assert res["aprovacio_humana"] == "no_confirmada"
+                assert res["escriptura"] is False
 
 
 asyncio.run(simulate())
