@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ca-ES-valencia">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guia d’instal·lació · Sebastian Todo</title>
+<link rel="icon" href="cranc.webp" type="image/webp">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><nav class="wrap" aria-label="Principal">
+<a class="brand" href="./"><svg width="29" height="29" aria-hidden="true" viewBox="0 0 32 32" stroke="currentColor" fill="none" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l4 4 7-8M3 21l4 4 7-8M19 10h10M19 22h10"/></svg>Sebastian Todo</a>
+<div class="links"><a href="setup.html">Instal·lació</a><a href="privacy.html">Privacitat</a><a href="https://github.com/arturocandela/sebastian-todo">GitHub ↗</a></div>
+</nav></header>
+<main class="wrap body"><a href="./">← Inici</a>
+<h1 id="guia-dinstallació">Guia d’instal·lació</h1>
+<p>Necessites Linux, Bash, Git i <a href="https://docs.astral.sh/uv/">uv</a>. Executa les ordres des de l’arrel del projecte. Els exemples usen Europe/Madrid. Les credencials es creen per a cada instal·lació i es guarden fora del repositori.</p>
+<h2 id="installació-local">Instal·lació local</h2>
+<pre class="bash"><code>git clone https://github.com/arturocandela/sebastian-todo.git
+cd sebastian-todo
+bash scripts/install.sh</code></pre>
+<p>L’instal·lador prepara dos entorns de Python 3.12 i executa les proves amb dades simulades. Pots repetir-les amb <code>bash scripts/test.sh</code>. Tria la integració que necessites. Per als resums automàtics necessitaràs les dos.</p>
+<h2 id="onedrive-personal">OneDrive personal</h2>
+<p>Registra una aplicació de client públic compatible amb comptes Microsoft personals. Activa el flux de codi de dispositiu i el permís delegat <a href="https://learn.microsoft.com/graph/onedrive-sharepoint-appfolder">Files.ReadWrite.AppFolder</a>. El programa demana l’identificador del client, sense secret d’aplicació.</p>
+<pre class="bash"><code>todo/.venv/bin/python todo/sebastian.py login</code></pre>
+<p>Obri la carpeta d’aplicació que indica el programa i crea-hi un fitxer UTF-8 anomenat <code>todo.txt</code> de fins a 1 MiB. Comença amb dades de prova.</p>
+<pre class="bash"><code>todo/.venv/bin/python todo/sebastian.py list --refresh --timing
+todo/.venv/bin/python todo/sebastian.py enable-write
+# Torna al mode de lectura quan vulgues
+todo/.venv/bin/python todo/sebastian.py read-only</code></pre>
+<p>El control de lectura és local. El permís delegat de Microsoft permet escriure en la carpeta de l’aplicació. Les operacions MCP són <code>todo_list</code>, <code>todo_add</code>, <code>todo_update</code> i <code>todo_complete</code>. Edició i finalització requerixen una línia pendent exacta i única. El servidor no mostra una targeta d’aprovació per a cada canvi de Todo.</p>
+<h2 id="google-calendar">Google Calendar</h2>
+<p>Activa Calendar API en un projecte propi. Configura el públic OAuth i crea un client d’escriptori. Guarda el JSON fora del clon, en un directori privat. Consulta els <a href="https://developers.google.com/workspace/calendar/api/auth">permisos de Google</a> i la <a href="https://support.google.com/cloud/answer/15549945">configuració de públic</a>.</p>
+<pre class="bash"><code>chmod 600 &quot;$HOME/calendar-client.json&quot;
+agenda/.venv/bin/python agenda/agenda.py login &quot;$HOME/calendar-client.json&quot;
+agenda/.venv/bin/python agenda/agenda.py select
+agenda/.venv/bin/python agenda/agenda.py busy</code></pre>
+<p>Obri l’enllaç al mateix equip. El retorn temporal escolta en 127.0.0.1, port 8765. Per a un servidor remot pots redirigir eixe port mitjançant SSH. Selecciona com a personal el calendari principal. La consulta simple admet una selecció parcial. El planificador complet necessita tres calendaris diferents amb els rols personal, familiar i laboral.</p>
+<p>Per a activar l’escriptura, afig el permís <code>calendar.app.created</code> al mateix client i autoritza el mateix compte.</p>
+<pre class="bash"><code>agenda/.venv/bin/python agenda/agenda.py login-plan &quot;$HOME/calendar-client.json&quot;
+agenda/.venv/bin/python agenda/agenda.py init-plan
+agenda/.venv/bin/python agenda/agenda.py verify
+agenda/.venv/bin/python agenda/agenda.py free &quot;$(date +%F)&quot; 7</code></pre>
+<p>Confirma amb <code>CREA</code> per crear el calendari secundari una sola vegada. Verificar força una renovació actual i comprova la lectura. Si cal renovar el consentiment, repetix login-plan. Consultar periòdicament el calendari no allarga un consentiment de prova caducat.</p>
+<p>Copia els fitxers <code>agenda/*.example.toml</code> com a <code>planning.toml</code> i <code>calendari_escolar.toml</code> dins d’agenda per a personalitzar-los. No puges les còpies. Els extrems de les vacances són inclusius. El filtre opcional compara la jornada completa amb un patró setmanal. Una reunió coincident pot quedar oculta. Revisa els intervals omesos abans de reservar. La consulta busy conserva els intervals originals.</p>
+<h2 id="hermes-agent">Hermes Agent</h2>
+<p>Amb un perfil propi anomenat sebastian, registra els servidors que necessites.</p>
+<pre class="bash"><code>hermes -p sebastian mcp add todo_onedrive -- &quot;$PWD/todo/.venv/bin/python&quot; &quot;$PWD/todo/sebastian.py&quot; serve
+hermes -p sebastian mcp add agenda_google -- &quot;$PWD/agenda/.venv/bin/python&quot; &quot;$PWD/agenda/agenda.py&quot; serve
+hermes -p sebastian mcp test agenda_google</code></pre>
+<p>Usa <code>calendar_busy</code> per a veure els intervals i <code>calendar_free</code> per a planificar. Prova <code>calendar_confirm</code> amb el codi <code>PROVA</code> dos vegades, denegant i acceptant. Si la interfície no demana aprovació humana, no habilites la ferramenta per a reserves reals.</p>
+<p><code>calendar_propose</code> prepara una proposta durant 24 hores. <code>calendar_confirm</code> demana una resposta MCP i torna a comprovar disponibilitat. També pots executar <code>agenda/.venv/bin/python agenda/agenda.py</code> amb <code>pending</code>, <code>approve CODI</code> o <code>reject CODI</code>. Davant una resposta incerta, comprova el calendari abans de repetir. La modificació i la cancel·lació de cites existents es fan en Google Calendar.</p>
+<h2 id="rutines-opcionals">Rutines opcionals</h2>
+<p>Previsualitza <code>agenda/.venv/bin/python agenda/resum.py mati</code>, amb les alternatives <code>nit</code> i <code>setmana</code>. S’ometen les tasques +Prova. Si no hi ha contingut, el procés no emet cap missatge.</p>
+<p>Revisa els horaris de mostra i el perfil abans d’executar <code>bash hermes/rutines.sh</code>. Requerix un perfil sebastian amb SOUL.md, Telegram privat configurat i suport de cron amb --no-agent. Fa una còpia del perfil, instal·la instruccions i crea tres rutines després de confirmar el destí. Utilitza rutes absolutes. No mogues el clon després d’instal·lar-les. Comprova <code>hermes -p sebastian cron list</code>. Per a desactivar-les, pausa les tres rutines en Hermes. Revisa els marcadors .registered del directori scripts del perfil abans de tornar a instal·lar-les.</p>
+</main>
+
+<footer><div class="wrap"><a href="./">Sebastian Todo</a><div class="links"><a href="privacy.html">Privacitat</a><a href="https://github.com/arturocandela/sebastian-todo/blob/main/LICENSE">Llicència MIT</a><a href="https://github.com/arturocandela/sebastian-todo/issues">Incidències ↗</a></div></div></footer>
+</body></html>

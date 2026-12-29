@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ca-ES-valencia">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sebastian Todo · De la llista al calendari</title>
+<meta name="description" content="Organitza tasques en Todo.txt amb OneDrive, consulta Google Calendar i aprova cada reserva des del teu assistent o la terminal.">
+<link rel="icon" href="cranc.webp" type="image/webp">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><nav class="wrap" aria-label="Principal">
+<a class="brand" href="./"><svg width="29" height="29" aria-hidden="true" viewBox="0 0 32 32" stroke="currentColor" fill="none" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l4 4 7-8M3 21l4 4 7-8M19 10h10M19 22h10"/></svg>Sebastian Todo</a>
+<div class="links"><a href="setup.html">Instal·lació</a><a href="privacy.html">Privacitat</a><a href="https://github.com/arturocandela/sebastian-todo">GitHub ↗</a></div>
+</nav></header>
+<main>
+<div class="hero"><div class="wrap">
+<div><small>Linux &nbsp; / &nbsp; Python &nbsp; / &nbsp; MCP</small>
+<h1>De la llista<br><em>al calendari.</em></h1>
+<p>Guarda les tasques en un fitxer Todo.txt de OneDrive. Sebastian busca un buit en Google Calendar i et demana permís abans de reservar-lo.</p>
+<div class="actions"><a class="cta" href="setup.html">Comença ara &nbsp;→</a><a href="#com-funciona">Com funciona ↓</a></div>
+</div>
+<img class="logo" src="cranc.webp" alt="Sebastian, el cranc taronja amb ulls de color cian" width="1254" height="1254">
+</div></div>
+<section class="wrap" id="com-funciona">
+<h2>Com funciona?</h2>
+<div class="steps">
+<article><small>01 &nbsp; / &nbsp; OneDrive</small><h3>Anota una tasca</h3><p>Escriu què vols fer, quant de temps et cal i quan venç. Pots editar el fitxer de text o demanar-ho a l’assistent.</p></article>
+<article><small>02 &nbsp; / &nbsp; Google Calendar</small><h3>Troba un buit</h3><p>El planificador consulta les hores ocupades i calcula els buits al teu equip. Pots afegir marges per als desplaçaments i les pauses.</p></article>
+<article><small>03 &nbsp; / &nbsp; Confirmació</small><h3>Decidix si reserves</h3><p>Revisa el títol, el dia i l’hora. Quan aproves la proposta, Sebastian torna a comprovar el buit i crea la cita en un calendari propi.</p></article>
+</div>
+</section>
+<section class="example"><div class="wrap">
+<div><small>Exemple · Todo.txt</small><h2>Quan fer-ho i quan venç</h2><p>Vols revisar un disseny el 2 d’abril. Tens fins al dia 4 per a lliurar-lo. Sebastian distingix les dos dates.</p></div>
+<div><pre><code><b>(B)</b> Revisar el disseny +Demo <em>plan:</em>2030-04-02 <em>due:</em>2030-04-04 <em>est:</em>45m</code></pre>
+<p>Escriu la tasca i les etiquetes en una sola línia.</p></div>
+</div></section>
+<section class="wrap body"><h2>Abans de començar</h2>
+<h3>Necessite un assistent d’IA?</h3><p>Pots consultar tasques i disponibilitat des de la terminal. Per a conversar i preparar reserves, connecta un client MCP com Hermes Agent. Els resums programats funcionen sense model.</p>
+<h3>Quines dades compartisc?</h3><p>La consulta de Google Calendar usa intervals d’ocupació. Si actives un assistent o Telegram, poden rebre títols i hores. <a href="privacy.html">Revisa els permisos i la privacitat</a>.</p>
+<h3>Com ho puc provar?</h3><p>Executa les proves locals amb dades fictícies abans de vincular cap compte.</p><a class="cta" href="setup.html">Guia d’instal·lació &nbsp;→</a>
+</section>
+</main>
+<footer><div class="wrap"><a href="./">Sebastian Todo</a><div class="links"><a href="privacy.html">Privacitat</a><a href="https://github.com/arturocandela/sebastian-todo/blob/main/LICENSE">Llicència MIT</a><a href="https://github.com/arturocandela/sebastian-todo/issues">Incidències ↗</a></div></div></footer>
+</body></html>

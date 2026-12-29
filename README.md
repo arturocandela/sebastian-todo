@@ -1,5 +1,7 @@
 # Sebastian Todo
 
+[Web del projecte](https://arturocandela.github.io/sebastian-todo/) · [Llicència MIT](LICENSE)
+
 Dos servidors MCP locals per a gestionar un fitxer Todo.txt de OneDrive personal i preparar reserves en Google Calendar. Es poden usar per separat des de la terminal o junts amb un client MCP com Hermes Agent.
 
 **Exemple.** Una tasca com `(B) Revisar el disseny +Demo plan:2030-04-02 due:2030-04-04 est:45m` té una data prevista i un termini diferents. El planificador calcula intervals lliures. Per a reservar un interval cal una proposta i una confirmació.
@@ -30,3 +32,9 @@ Cada instal·lació utilitza els seus propis clients OAuth. Els servidors es com
 Todo comença en mode de lectura. L’agenda pot crear un calendari secundari dedicat. El planificador treballa amb intervals d’ocupació i no sol·licita el text de les cites existents. No es pot inferir el motiu d’una ocupació a partir de l’horari.
 
 La distribució pública usa configuracions d’exemple, rutes d’estat independents i filtres escolars desactivats per defecte. No s’ha d’instal·lar damunt d’un desplegament privat. El codi del client d’IA, Hermes i els serveis de tercers són dependències externes.
+
+## Web i llicència
+
+GitHub Pages publica la carpeta `docs/` de la branca `main`. El lloc és HTML i CSS estàtic. Si edites la guia, la política de privacitat o la navegació de la portada, executa `python3 scripts/docs.py` amb Pandoc instal·lat i guarda els HTML resultants. La web publicada no necessita Pandoc.
+
+El projecte es distribuïx amb la [llicència MIT](LICENSE).

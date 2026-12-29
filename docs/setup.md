@@ -1,7 +1,16 @@
 # Guia d’instal·lació
 
-Executa les ordres des de l’arrel després de `bash scripts/install.sh`. Els exemples usen Europe/Madrid. Les credencials es creen per a cada instal·lació i es guarden fora del repositori.
+Necessites Linux, Bash, Git i [uv](https://docs.astral.sh/uv/). Executa les ordres des de l’arrel del projecte. Els exemples usen Europe/Madrid. Les credencials es creen per a cada instal·lació i es guarden fora del repositori.
 
+## Instal·lació local
+
+```bash
+git clone https://github.com/arturocandela/sebastian-todo.git
+cd sebastian-todo
+bash scripts/install.sh
+```
+
+L’instal·lador prepara dos entorns de Python 3.12 i executa les proves amb dades simulades. Pots repetir-les amb `bash scripts/test.sh`. Tria la integració que necessites. Per als resums automàtics necessitaràs les dos.
 ## OneDrive personal
 
 Registra una aplicació de client públic compatible amb comptes Microsoft personals. Activa el flux de codi de dispositiu i el permís delegat [Files.ReadWrite.AppFolder](https://learn.microsoft.com/graph/onedrive-sharepoint-appfolder). El programa demana l’identificador del client, sense secret d’aplicació.
