@@ -14,15 +14,20 @@ def briefing(mode, today, lines, info):
     first = first_day(today, weekly)
     last = first + timedelta(days=6 if weekly else 1 if evening else 0)
     tasks = []
+    invalid = 0
     for line in lines:
         if not line.strip() or line.startswith("x ") or "+Prova" in line.split():
             continue
-        dates = {
-            k: date.fromisoformat(v)
-            for k, v in re.findall(
-                r"(?:^|\s)(due|plan):(\d{4}-\d\d-\d\d)(?=\s|$)", line
-            )
-        }
+        dates = {}
+        for key, value in re.findall(r"(?:^|\s)(due|plan):(\S*)", line):
+            try:
+                parsed = date.fromisoformat(value)
+                if parsed.isoformat() != value:
+                    raise ValueError
+            except ValueError:
+                invalid += 1
+                continue
+            dates[key] = parsed
         due, plan = dates.get("due"), dates.get("plan")
         urgent = due and due <= last
         active = plan and plan <= last
@@ -76,12 +81,7 @@ def briefing(mode, today, lines, info):
                 )
             for key, slots in day["ocupat"].items():
                 if slots:
-                    times = (
-                        (slots[0][:5] + "–" + slots[-1][-5:])
-                        if key == "laboral"
-                        else ", ".join(slots)
-                    )
-                    parts.append(key + " " + times)
+                    parts.append(key + " " + ", ".join(slots))
             if (
                 parts
                 and (
@@ -98,6 +98,11 @@ def briefing(mode, today, lines, info):
                     + " · "
                     + " · ".join(parts + day["avisos"])
                 )
+    if invalid:
+        items.append(
+            f"⚠️ Dates invàlides ignorades en Todo.txt ({invalid}). "
+            "Revisa due i plan (AAAA-MM-DD)."
+        )
     if not tasks and not items:
         return ""
     head = {

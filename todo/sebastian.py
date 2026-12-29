@@ -67,7 +67,7 @@ def application(client):
 def token(new=None):
     auth = HOME / "cache.json"
     if not new and not (HOME / "client").exists():
-        raise Stop("Executa login des del Mac mini.")
+        raise Stop("Executa sebastian.py login en l’equip on està instal·lat el servidor de tasques.")
     if new:
         application.cache_clear()
         (HOME / SNAP).unlink(missing_ok=True)

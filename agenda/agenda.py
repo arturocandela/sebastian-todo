@@ -350,7 +350,7 @@ def calendar_propose(titol: str, data: str, hora: str, minuts: int) -> dict:
         start, end = details(titol, data, hora, minuts)
         target = calendars().get("pla")
         if not target:
-            return {"error": "Falta init-plan al Mac mini."}
+            return {"error": "Executa agenda.py init-plan en l’equip on està instal·lat el servidor d’agenda."}
         if not available(start, end, target):
             return {"error": "Buit no disponible o consulta fallida."}
         with lock():

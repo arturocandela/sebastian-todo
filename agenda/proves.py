@@ -260,3 +260,39 @@ with (
     agenda.credentials()
     creds.refresh.assert_called_once()
 print("OK · resums, silenci i renovació OAuth simulada")
+
+with patch.object(agenda, "calendars", return_value={}):
+    result = agenda.calendar_propose("Exemple", "2090-02-01", "11:00", 30)
+    assert "agenda.py init-plan" in result["error"]
+
+for mode in ("mati", "nit", "setmana"):
+    first = "2031-02-10" if mode == "setmana" else str(d)
+    info = {
+        "dies": {
+            first: {
+                "ocupat": {"laboral": ["08:00–09:00", "17:00–18:00"]},
+                "avisos": [],
+            }
+        }
+    }
+    summary = briefing(
+        mode,
+        d,
+        [
+            "Una due:2031-02-31 plan:2031-02-03",
+            "Dos plan:incorrecte due:2031-02-03",
+            "Tres due:2031-02-03",
+            "x Arxivada due:2031-02-30",
+            "Test +Prova plan:2031-02-30",
+        ],
+        info,
+    )
+    assert "ignorades en Todo.txt (2)" in summary
+    assert "Una · prevista 03/02" in summary and "Dos · venç 03/02" in summary
+    assert "Tres · venç 03/02" in summary
+    if mode != "nit":
+        assert "laboral 08:00–09:00, 17:00–18:00" in summary
+        assert "08:00–18:00" not in summary
+assert "ignorades" in briefing("nit", d, ["Exemple due:2031-02-29"], {})
+assert not briefing("nit", d, ["Exemple due:2032-02-29"], {})
+print("OK · dates invàlides aïllades i intervals laborals separats")

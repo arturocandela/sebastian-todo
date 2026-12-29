@@ -135,3 +135,11 @@ async def test():
 
 if __name__ == "__main__":
     asyncio.run(test())
+
+with tempfile.TemporaryDirectory() as home, patch.object(s, "HOME", Path(home)):
+    try:
+        s.token()
+    except s.Stop as exc:
+        assert "sebastian.py login" in str(exc)
+    else:
+        raise AssertionError("Falta l’avís de configuració inicial")
