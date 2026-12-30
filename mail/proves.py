@@ -257,8 +257,76 @@ async def test_batch():
             assert (await m.mail_confirm_batch(b, ctx))["escriptura"] is False
 
 
+async def test_structure():
+    with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), patch.object(m, "ms_token", return_value="demo"):
+        folders = {"root": {"id": "root", "displayName": "Root", "parentFolderId": "", "isHidden": False}}
+        cats = {"old": {"id": "old", "displayName": "Existing", "color": "preset0"}}
+        def request(base, route, key, params=None):
+            assert base == m.GRAPH
+            if route == "mailFolders":
+                return {"value": [v for v in folders.values() if v["parentFolderId"] == "root"]}
+            if route == "mailFolders/msgfolderroot":
+                return folders["root"]
+            if route == "outlook/masterCategories":
+                return {"value": list(cats.values())}
+            if route.startswith("outlook/masterCategories/"):
+                return cats[route.split("/")[-1]]
+            if route.startswith("mailFolders/"):
+                return folders[route.split("/")[-1]]
+            raise AssertionError(route)
+        writes = []
+        def write(key, p):
+            writes.append(p["action"])
+            if p["action"] == "folder":
+                folders["new"] = {"id": "new", "displayName": p["name"], "parentFolderId": p["parent"]["id"], "isHidden": False}
+            else:
+                cats["cat"] = {"id": "cat", "displayName": p["name"], "color": p["color"]}
+            return {"id": "new" if p["action"] == "folder" else "cat", "nom": p["name"]}
+        async def elicit(**kw):
+            assert "CREAR" in kw["message"]
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+        ctx = SimpleNamespace(session=SimpleNamespace(elicit_form=elicit), request_id=1)
+        with patch.object(m, "request", side_effect=request), patch.object(m.STRUCTURE, "write", side_effect=write):
+            assert "error" in m.mail_propose_category("existing")
+            assert "error" in m.mail_propose_category("Demo", "bad")
+            assert "error" in m.mail_propose_folder("Demo\n")
+            for action in ("decline", "cancel", "accept"):
+                p = m.mail_propose_folder("Demo")
+                assert p["escriptura"] is False
+                r = await m.mail_confirm_structure(p["codi"], ctx)
+                assert r["escriptura"] == (action == "accept"), r
+            assert writes == ["folder"]
+            assert "error" in m.mail_propose_folder("demo")
+            p = m.mail_propose_category("Demo", "preset5")
+            cats["other"] = {"id": "other", "displayName": "Demo", "color": "preset5"}
+            r = await m.mail_confirm_structure(p["codi"], ctx)
+            assert r["escriptura"] is False and writes == ["folder"]
+            del cats["other"]
+            p = m.mail_propose_category("Demo", "preset5")
+            assert (await m.mail_confirm_structure(p["codi"], ctx))["escriptura"] is True
+            assert (await m.mail_confirm_structure(p["codi"], ctx))["escriptura"] is False
+            assert writes == ["folder", "category"]
+            assert len(m.mail_structure_history()["canvis"]) == 2
+            p = m.mail_propose_category("Another")
+            with patch.object(m.STRUCTURE, "write", side_effect=TimeoutError) as err:
+                assert (await m.mail_confirm_structure(p["codi"], ctx))["escriptura"] is None
+                await m.mail_confirm_structure(p["codi"], ctx)
+                assert err.call_count == 1
+        for action in ("folder", "category"):
+            p = {"action": action, "name": "Demo", "parent": {"id": "root", "root": True}, "color": "preset0"}
+            with patch.object(m.HTTP, "post") as post, patch.object(m.STRUCTURE, "get", return_value={"id": "created", "displayName": "Demo", "color": "preset0"}), patch.object(m.CLASSIFY, "folder", return_value={"id": "created", "displayName": "Demo", "parentFolderId": "root", "isHidden": False}):
+                res = post.return_value.__enter__.return_value
+                res.status_code = 201
+                res.json.return_value = {"id": "created"}
+                assert m.STRUCTURE.write("demo", p)["id"] == "created"
+                assert post.call_args.args[0] == m.GRAPH + ("mailFolders" if action == "folder" else "outlook/masterCategories")
+                assert post.call_args.kwargs["allow_redirects"] is False
+        # A subfolder uses the explicit parent route, never an arbitrary URL.
+        assert m.STRUCTURE.route({"action": "folder", "parent": {"id": "parent/id", "root": False}}) == "mailFolders/parent%2Fid/childFolders"
+
+
 async def test_mcp():
-    decisions = iter(("decline", "accept", "cancel") * 3)
+    decisions = iter(("decline", "accept", "cancel") * 4)
     async def callback(context, params):
         assert params.requestedSchema == {"type": "object", "properties": {}}
         action = next(decisions)
@@ -270,7 +338,7 @@ async def test_mcp():
             async with ClientSession(r, w, elicitation_callback=callback) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch"}
+                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch", "mail_propose_folder", "mail_propose_category", "mail_confirm_structure"}
                 for t in tools:
                     assert "proveidor" not in t.inputSchema.get("properties", {})
                     if t.name in {f.__name__ for f in m.TOOLS}:
@@ -286,6 +354,9 @@ async def test_mcp():
                 for action in ("decline", "accept", "cancel"):
                     result = await session.call_tool("mail_confirm_batch", {"codi": "PROVA"})
                     assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "escriptura": False}
+                for action in ("decline", "accept", "cancel"):
+                    result = await session.call_tool("mail_confirm_structure", {"codi": "PROVA"})
+                    assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "escriptura": False}
 
 
 if __name__ == "__main__":
@@ -295,5 +366,6 @@ if __name__ == "__main__":
     asyncio.run(test_send())
     asyncio.run(test_classify())
     asyncio.run(test_batch())
+    asyncio.run(test_structure())
     asyncio.run(test_mcp())
     print("OK: proves de Mail i MCP sense comptes reals.")

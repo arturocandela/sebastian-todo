@@ -1,4 +1,4 @@
-"""Sebastian Mail 0.2.1: Outlook reading and approved sending, Gmail send-only."""
+"""Sebastian Mail 0.3: Outlook reading and approved sending, Gmail send-only."""
 
 import base64
 import fcntl
@@ -533,7 +533,31 @@ def mail_change_history(limit: int = 10) -> dict:
     return safe(CLASSIFY.history, limit)
 
 
-TOOLS = (mail_list, mail_unread, mail_search, mail_read, mail_folders, mail_categories, mail_change_history)
+from structure import Structure
+STRUCTURE = Structure(sys.modules[__name__], CLASSIFY)
+
+
+def mail_propose_folder(nom: str, parent_id: str = "") -> dict:
+    """Proposa crear una carpeta visible d’Outlook. Sense parent_id crea a l’arrel; usa un id retornat per mail_folders per crear una subcarpeta. Només a petició expressa. Confirma amb mail_confirm_structure; no mou cap correu."""
+    return safe(STRUCTURE.propose_folder, nom, parent_id)
+
+
+def mail_propose_category(nom: str, color: str = "preset0") -> dict:
+    """Proposa crear una categoria global d’Outlook amb un nom nou. Color none o preset0–preset24. Només a petició expressa. Confirma amb mail_confirm_structure; no assigna la categoria a cap correu."""
+    return safe(STRUCTURE.propose_category, nom, color)
+
+
+async def mail_confirm_structure(codi: str, ctx: Any) -> dict:
+    """Demana aprovació humana per a crear una carpeta o categoria d’Outlook. PROVA no crea res. No reintentes ni demanes una aprovació redundant."""
+    return await STRUCTURE.confirm(codi, ctx)
+
+
+def mail_structure_history(limit: int = 10) -> dict:
+    """Consulta l’historial local de creacions de carpetes i categories. No elimina ni desfà res."""
+    return safe(STRUCTURE.history, limit)
+
+
+TOOLS = (mail_list, mail_unread, mail_search, mail_read, mail_folders, mail_categories, mail_change_history, mail_structure_history)
 
 
 def serve():
@@ -544,7 +568,7 @@ def serve():
     server = FastMCP("sebastian-mail", log_level="ERROR")
     for tool in TOOLS:
         server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))(tool)
-    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_categories, mail_propose_batch):
+    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_categories, mail_propose_batch, mail_propose_folder, mail_propose_category):
         server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))(tool)
     from mcp.server.fastmcp import Context
     mail_confirm_send.__annotations__["ctx"] = Context
@@ -553,6 +577,8 @@ def serve():
     server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(mail_confirm_change)
     mail_confirm_batch.__annotations__["ctx"] = Context
     server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(mail_confirm_batch)
+    mail_confirm_structure.__annotations__["ctx"] = Context
+    server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(mail_confirm_structure)
     server.run(transport="stdio")
 
 

@@ -1,4 +1,4 @@
-# Sebastian Mail 0.2.1 — Outlook i enviament explícit Gmail
+# Sebastian Mail 0.3 — Outlook i enviament explícit Gmail
 
 Outlook personal és el compte predeterminat: lectura, cerca, carpetes i categories. Gmail personal no té cap ferramenta de lectura ni de cerca; només permet preparar i enviar correus quan la persona demana explícitament usar Gmail. No hi ha fallback automàtic de compte.
 
@@ -17,7 +17,7 @@ Les proves usen dades fictícies, sense OAuth ni peticions de xarxa.
 
 ## OAuth personal
 
-Microsoft Graph: `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite` (delegats). Els permisos permeten més operacions de les que implementa esta versió: els canvis globals en categories i carpetes encara no estan habilitats; únicament es permeten classificacions confirmades de correus. Usa un client públic personal amb flux de codi de dispositiu habilitat.
+Microsoft Graph: `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite` (delegats). Els permisos permeten més operacions de les que implementa esta versió: les operacions globals es limiten a crear carpetes i categories amb aprovació; les classificacions també requerixen aprovació. Usa un client públic personal amb flux de codi de dispositiu habilitat.
 
 Gmail API: `https://www.googleapis.com/auth/gmail.send`, sense `gmail.modify` ni `gmail.readonly`. Usa un client Desktop app del projecte Personal Mode. Afig `gmail.send` a Google Auth Platform. Si migres des de la 0.1, torna a autoritzar Gmail: el nou token es guarda en `gmail-send.json` i el servidor no usa l'antic `gmail.json`. No revoques tot el projecte compartit amb Calendar per a retirar el permís antic. Revisa i conserva només els consentiments necessaris. No compartisques els codis de dispositiu, els JSON OAuth, les URL temporals d’autorització ni els tokens. No uses comptes laborals o educatius amb esta configuració.
 
@@ -54,12 +54,18 @@ No exposes les credencials o les dades del compte en incidències, GitHub o regi
 
 ## Classificació supervisada d’Outlook (0.2)
 
-`mail_propose_move` prepara un moviment d’un únic missatge a una carpeta existent (`archive` per arxivar); `mail_propose_categories` prepara una modificació de les categories del missatge, conservant les altres. No es pot moure a paperera, brossa, esborranys, enviats, eixida o subcarpetes d’estes; la font i la destinació han de ser carpetes visibles verificables. No s’exposa DELETE, creació/eliminació de carpetes ni de categories globals. Cada operació té un codi amb caducitat de 30 minuts i una aprovació humana amb `mail_confirm_change`. El codi `PROVA` és una simulació sense escriptura.
+`mail_propose_move` prepara un moviment d’un únic missatge a una carpeta existent (`archive` per arxivar); `mail_propose_categories` prepara una modificació de les categories del missatge, conservant les altres. No es pot moure a paperera, brossa, esborranys, enviats, eixida o subcarpetes d’estes; la font i la destinació han de ser carpetes visibles verificables. No s’exposa DELETE. La creació global de carpetes i categories és una operació separada de la classificació. Cada operació té un codi amb caducitat de 30 minuts i una aprovació humana amb `mail_confirm_change`. El codi `PROVA` és una simulació sense escriptura.
 
-Abans d’aplicar es torna a consultar la versió del missatge i la destinació. Si hi ha canvis, la ferramenta no aplica la proposta. Després verifica el resultat i registra l’estat. La comprovació de versió i l’escriptura no són atòmiques amb una edició externa; cal revisar possibles conflictes abans de repetir. No hi ha reintents automàtics. `mail_change_history` mostra les operacions dels últims 30 dies (assumptes truncats, IDs, carpetes i categories, sense cos), inclosos intents incerts. Estes dades són privades i es netegen en consultes posteriors. L’historial permet proposar manualment un canvi invers amb una nova aprovació; no hi ha desfer automàtic encara. Les regles d’acció automàtica, creació de categories i carpetes, i la gestió de PDFs són futures fases.
+Abans d’aplicar es torna a consultar la versió del missatge i la destinació. Si hi ha canvis, la ferramenta no aplica la proposta. Després verifica el resultat i registra l’estat. La comprovació de versió i l’escriptura no són atòmiques amb una edició externa; cal revisar possibles conflictes abans de repetir. No hi ha reintents automàtics. `mail_change_history` mostra les operacions dels últims 30 dies (assumptes truncats, IDs, carpetes i categories, sense cos), inclosos intents incerts. Estes dades són privades i es netegen en consultes posteriors. L’historial permet proposar manualment un canvi invers amb una nova aprovació; no hi ha desfer automàtic encara. Les regles d’acció automàtica i la gestió de PDFs són futures fases.
 
 ## Lots supervisats (0.2.1)
 
 Prepara entre dos i cinc propostes individuals de moviment o categories, una per correu. No les confirmes individualment. Usa `mail_propose_batch` amb els codis; la ferramenta reserva les propostes i genera un únic resum complet, limitat a 2.800 caràcters perquè siga visible en l’aprovació. `mail_confirm_batch` demana una única aprovació humana del lot. El codi `PROVA` és una simulació sense escriptura. Rebutjar el lot descarta les propostes que incloïa. Les propostes reservades no es poden confirmar individualment mentre el lot estiga actiu.
 
 Abans del primer canvi es revisen totes les versions i destinacions. Cada operació es revalida abans d’executar-se i es verifica després. Les operacions són seqüencials, **no transaccionals**: si falla una, les que ja s’han verificat es mantenen, la resta no s’executa i es descarten els codis pendents. Revisa l’historial si hi ha una interrupció o resultat incert; no reintentes ni desfaces automàticament. No s’agrupen enviaments, eliminacions, ni dos operacions sobre el mateix missatge. Mantín els lots menuts.
+
+## Estructura d’Outlook (0.3)
+
+`mail_propose_folder` proposa crear una carpeta visible a l'arrel o una subcarpeta baix d’una carpeta existent i verificada (id de `mail_folders`). `mail_propose_category` proposa crear una categoria global amb un nom nou i un color `none` o `preset0`–`preset24` (predeterminat `preset0`). Ambdós requerixen una petició expressa i `mail_confirm_structure` demana una única aprovació humana amb el nom i ubicació o color. `PROVA` simula sense crear res. No s’aplica la categoria a missatges ni es mouen correus en este pas: la classificació és independent.
+
+Es comprova que no hi haja un nom igual en eixa ubicació, incloses carpetes ocultes, abans de proposar i abans de crear. Les llistes incompletes es rebutgen. Es verifica que la carpeta/categoria creada coincidisca amb el nom i destinació o color demanats, i es guarda un historial local de 30 dies (`mail_structure_history`) amb resultats verificats o incerts. Una edició externa simultània encara pot causar conflictes. No hi ha reintents automàtics ni eliminació de carpetes o categories. Les categories globals poden estar aplicades a molts missatges, de manera que eliminar-les es reserva per a una fase posterior.
