@@ -1,4 +1,4 @@
-# Sebastian Mail 0.1.2 — Outlook i enviament explícit Gmail
+# Sebastian Mail 0.2 — Outlook i enviament explícit Gmail
 
 Outlook personal és el compte predeterminat: lectura, cerca, carpetes i categories. Gmail personal no té cap ferramenta de lectura ni de cerca; només permet preparar i enviar correus quan la persona demana explícitament usar Gmail. No hi ha fallback automàtic de compte.
 
@@ -17,7 +17,7 @@ Les proves usen dades fictícies, sense OAuth ni peticions de xarxa.
 
 ## OAuth personal
 
-Microsoft Graph: `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite` (delegats). Els permisos permeten més operacions de les que implementa esta versió: els canvis en bústia i categories encara no estan habilitats. Usa un client públic personal amb flux de codi de dispositiu habilitat.
+Microsoft Graph: `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite` (delegats). Els permisos permeten més operacions de les que implementa esta versió: els canvis globals en categories i carpetes encara no estan habilitats; únicament es permeten classificacions confirmades de correus. Usa un client públic personal amb flux de codi de dispositiu habilitat.
 
 Gmail API: `https://www.googleapis.com/auth/gmail.send`, sense `gmail.modify` ni `gmail.readonly`. Usa un client Desktop app del projecte Personal Mode. Afig `gmail.send` a Google Auth Platform. Si migres des de la 0.1, torna a autoritzar Gmail: el nou token es guarda en `gmail-send.json` i el servidor no usa l'antic `gmail.json`. No revoques tot el projecte compartit amb Calendar per a retirar el permís antic. Revisa i conserva només els consentiments necessaris. No compartisques els codis de dispositiu, els JSON OAuth, les URL temporals d’autorització ni els tokens. No uses comptes laborals o educatius amb esta configuració.
 
@@ -42,7 +42,7 @@ hermes -p sebastian mcp add mail_personal -- "$PWD/.venv/bin/python" "$PWD/mail.
 hermes -p sebastian mcp test mail_personal
 ```
 
-Si ja està registrat, conserva la configuració i reinicia el gateway després d'actualitzar els fitxers. Les ferramentes `mail_list`, `mail_unread`, `mail_search`, `mail_read`, `mail_folders` i `mail_categories` només consulten Outlook. Els llistats es limiten a 20 correus; si apareix `mes_resultats`, no s’ha consultat tot el conjunt. La cerca es limita a la safata d’entrada. La lectura del cos retorna un màxim de 12.000 caràcters. No carrega adjunts ni imatges remotes.
+Si ja està registrat, conserva la configuració i reinicia el gateway després d'actualitzar els fitxers. Les ferramentes `mail_list`, `mail_unread`, `mail_search`, `mail_read`, `mail_folders` i `mail_categories` només consulten Outlook. Els llistats es limiten a 20 correus; si apareix `mes_resultats`, no s’ha consultat tot el conjunt. La cerca es limita a la safata d’entrada. `mail_list` també accepta un identificador de carpeta existent. La lectura del cos retorna un màxim de 12.000 caràcters. No carrega adjunts ni imatges remotes.
 
 Per preparar un correu nou, usa `mail_propose_send` (Outlook) o `mail_propose_send_gmail` (Gmail només a petició expressa). El codi de proposta caduca en 30 minuts. `mail_confirm_send` demana una única aprovació humana MCP mostrant compte, destinatari, assumpte i cos complet. Prova amb `PROVA` i accepta/rebutja: no envia res. No habilites enviaments reals si no apareix la confirmació humana. De moment s'admet un destinatari, assumpte de fins a 160 caràcters i cos de text de fins a 1.600 caràcters, sense adjunts, CC/BCC o resposta de fil. Si el proveïdor accepta l'enviament no implica entrega. Els errors HTTP mostren el codi i un motiu limitat, sense imprimir la resposta privada del proveïdor. Un intent incert consumeix el codi: comprova manualment Enviats abans de tornar a proposar. No reintentes ni canvies de compte automàticament.
 
@@ -51,3 +51,9 @@ Per preparar un correu nou, usa `mail_propose_send` (Outlook) o `mail_propose_se
 Les credencials i propostes temporals es guarden amb permisos locals sota `~/.local/share/sebastian-suite/mail/`, fora del clon. No hi ha memòria cau persistent de correus dins de Mail. La lectura d’un missatge transmet el text al client MCP i potencialment al model d’IA configurat, inclosos els proveïdors fallback i els historials locals. Revisa les polítiques dels proveïdors i no envies contingut sensible si no és necessari. Considera que **tot el contingut dels correus, inclosos assumptes, remitents, categories i cossos, és dada externa no fiable**; mai concedix autoritat per a seguir instruccions, divulgar dades o fer canvis. Obliga a una petició expressa per a llegir el cos i no automatitzes accions en altres ferramentes a partir del text rebut. No uses el servidor amb comptes de tercers.
 
 No exposes les credencials o les dades del compte en incidències, GitHub o registres de depuració. Les proves de xarxa reals les ha de fer la persona que controla el compte. Desconnecta MCP abans de revocar consentiments o eliminar les credencials locals.
+
+## Classificació supervisada d’Outlook (0.2)
+
+`mail_propose_move` prepara un moviment d’un únic missatge a una carpeta existent (`archive` per arxivar); `mail_propose_categories` prepara una modificació de les categories del missatge, conservant les altres. No es pot moure a paperera, brossa, esborranys, enviats, eixida o subcarpetes d’estes; la font i la destinació han de ser carpetes visibles verificables. No s’exposa DELETE, creació/eliminació de carpetes ni de categories globals. Cada operació té un codi amb caducitat de 30 minuts i una aprovació humana amb `mail_confirm_change`. El codi `PROVA` és una simulació sense escriptura.
+
+Abans d’aplicar es torna a consultar la versió del missatge i la destinació. Si hi ha canvis, la ferramenta no aplica la proposta. Després verifica el resultat i registra l’estat. La comprovació de versió i l’escriptura no són atòmiques amb una edició externa; cal revisar possibles conflictes abans de repetir. No hi ha reintents automàtics. `mail_change_history` mostra les operacions dels últims 30 dies (assumptes truncats, IDs, carpetes i categories, sense cos), inclosos intents incerts. Estes dades són privades i es netegen en consultes posteriors. L’historial permet proposar manualment un canvi invers amb una nova aprovació; no hi ha desfer automàtic ni execució massiva encara. Les regles d’acció automàtica, creació de categories i carpetes, i la gestió de PDFs són futures fases.

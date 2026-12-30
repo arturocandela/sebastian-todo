@@ -134,8 +134,73 @@ async def test_send():
                 assert msg.get_content().strip() == "Text exact"
 
 
+async def test_classify():
+    with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), patch.object(m, "ms_token", return_value="demo"):
+        msg = {"id": "msg", "parentFolderId": "inbox", "categories": ["Keep"], "changeKey": "v1", "subject": "Demo", "isDraft": False}
+        fs = {x: {"id": x, "displayName": x, "parentFolderId": "msgfolderroot", "isHidden": False} for x in ("msgfolderroot", "inbox", "archive", "deleteditems", "junkemail", "drafts", "outbox", "sentitems")}
+        fs["trashchild"] = {"id": "trashchild", "displayName": "Sub", "parentFolderId": "deleteditems", "isHidden": False}
+        def request(base, route, key, params=None):
+            assert base == m.GRAPH
+            if route.startswith("messages/"):
+                return dict(msg)
+            if route.startswith("mailFolders/"):
+                return dict(fs[route.split("/")[1]])
+            if route == "outlook/masterCategories":
+                return {"value": [{"displayName": x} for x in ("Keep", "Demo")]}
+            raise AssertionError(route)
+        calls = []
+        def write(key, p):
+            calls.append(p["action"])
+            msg["changeKey"] += "x"
+            if p["action"] == "move":
+                msg["parentFolderId"] = p["target"]["id"]
+            else:
+                msg["categories"] = p["target"]
+            return m.CLASSIFY.message(key, "msg")
+        async def elicit(**kw):
+            assert "Demo" in kw["message"]
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+        ctx = SimpleNamespace(session=SimpleNamespace(elicit_form=elicit), request_id=1)
+        with patch.object(m, "request", side_effect=request), patch.object(m.CLASSIFY, "write", side_effect=write):
+            assert "error" in m.mail_propose_move("msg", "deleteditems")
+            assert "error" in m.mail_propose_move("msg", "trashchild")
+            assert "error" in m.mail_propose_categories("msg", ["Unknown"])
+            for action in ("decline", "cancel", "accept"):
+                p = m.mail_propose_categories("msg", ["Demo"])
+                assert p["escriptura"] is False
+                r = await m.mail_confirm_change(p["codi"], ctx)
+                assert r["escriptura"] == (action == "accept"), r
+            assert msg["categories"] == ["Keep", "Demo"] and calls == ["categories"]
+            p = m.mail_propose_move("msg", "archive")
+            msg["changeKey"] = "edited"
+            r = await m.mail_confirm_change(p["codi"], ctx)
+            assert r["estat"] == "conflicte" and calls == ["categories"]
+            p = m.mail_propose_move("msg", "archive")
+            r = await m.mail_confirm_change(p["codi"], ctx)
+            assert r["escriptura"] is True and msg["parentFolderId"] == "archive"
+            r = await m.mail_confirm_change(p["codi"], ctx)
+            assert r["escriptura"] is False and calls == ["categories", "move"]
+            assert len(m.mail_change_history()["canvis"]) == 2
+            p = m.mail_propose_categories("msg", retirar=["Demo"])
+            with patch.object(m.CLASSIFY, "write", side_effect=TimeoutError) as err:
+                r = await m.mail_confirm_change(p["codi"], ctx)
+                assert r["escriptura"] is None
+                await m.mail_confirm_change(p["codi"], ctx)
+                assert err.call_count == 1
+            assert m.mail_change_history()["canvis"][0]["estat"] == "incert"
+        for action in ("move", "categories"):
+            p = {"action": action, "before": {"id": "msg"}, "target": {"id": "archive"} if action == "move" else ["Keep"]}
+            with patch.object(m.HTTP, "request") as req, patch.object(m.CLASSIFY, "message", return_value={"id": "msg"}):
+                res = req.return_value.__enter__.return_value
+                res.status_code = 201 if action == "move" else 200
+                res.json.return_value = {"id": "msg"}
+                m.CLASSIFY.write("demo", p)
+                assert req.call_args.args[0] == ("POST" if action == "move" else "PATCH")
+                assert req.call_args.kwargs["allow_redirects"] is False
+
+
 async def test_mcp():
-    decisions = iter(("decline", "accept", "cancel"))
+    decisions = iter(("decline", "accept", "cancel", "decline", "accept", "cancel"))
     async def callback(context, params):
         assert params.requestedSchema == {"type": "object", "properties": {}}
         action = next(decisions)
@@ -147,7 +212,7 @@ async def test_mcp():
             async with ClientSession(r, w, elicitation_callback=callback) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send"}
+                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_categories", "mail_confirm_change"}
                 for t in tools:
                     assert "proveidor" not in t.inputSchema.get("properties", {})
                     if t.name in {f.__name__ for f in m.TOOLS}:
@@ -157,6 +222,9 @@ async def test_mcp():
                 for action in ("decline", "accept", "cancel"):
                     result = await session.call_tool("mail_confirm_send", {"codi": "PROVA"})
                     assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "enviat": False}
+                for action in ("decline", "accept", "cancel"):
+                    result = await session.call_tool("mail_confirm_change", {"codi": "PROVA"})
+                    assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "escriptura": False}
 
 
 if __name__ == "__main__":
@@ -164,5 +232,6 @@ if __name__ == "__main__":
     os.umask(0o077)
     test()
     asyncio.run(test_send())
+    asyncio.run(test_classify())
     asyncio.run(test_mcp())
     print("OK: proves de Mail i MCP sense comptes reals.")

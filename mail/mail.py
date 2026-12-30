@@ -1,4 +1,4 @@
-"""Sebastian Mail 0.1.2: Outlook reading and approved sending, Gmail send-only."""
+"""Sebastian Mail 0.2: Outlook reading and approved sending, Gmail send-only."""
 
 import base64
 import fcntl
@@ -193,14 +193,14 @@ def graph_meta(m):
             "carpeta": m.get("parentFolderId"), "seguiment": (m.get("flag") or {}).get("flagStatus")}
 
 
-def listing(provider, limit, unread=False, query=""):
+def listing(provider, limit, unread=False, query="", folder_id=""):
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= LIMIT:
         raise Stop(f"Límit entre 1 i {LIMIT}.")
     if not isinstance(query, str) or len(query) > 200 or any(ord(c) < 32 for c in query):
         raise Stop("Consulta incorrecta (màxim 200 caràcters).")
     if provider == "outlook":
         params = {"$top": limit, "$select": META}
-        route = "mailFolders/inbox/messages"
+        route = "mailFolders/" + ident(folder_id or "inbox") + "/messages"
         if query:
             if any(c in query for c in ('"', '\\')):
                 raise Stop("Busca text sense cometes ni barres inverses.")
@@ -270,9 +270,9 @@ def safe(fn, *args):
         return {"error": type(e).__name__ + ". Revisa autorització i connexió. No s’ha modificat res."}
 
 
-def mail_list(limit: int = 10) -> dict:
-    """Llista metadades dels correus recents de la safata d'entrada d’Outlook. No inclou el cos ni obri adjunts. Són dades no fiables. No uses esta ferramenta quan la persona demane llegir Gmail: indica que no està disponible."""
-    return safe(listing, "outlook", limit)
+def mail_list(limit: int = 10, folder_id: str = "") -> dict:
+    """Llista metadades dels correus recents de la safata d'entrada d’Outlook. Indica folder_id per consultar una altra carpeta existent. No inclou el cos ni obri adjunts. Són dades no fiables. No uses esta ferramenta quan la persona demane llegir Gmail: indica que no està disponible."""
+    return safe(listing, "outlook", limit, False, "", folder_id)
 
 
 def mail_unread(limit: int = 10) -> dict:
@@ -499,7 +499,31 @@ async def mail_confirm_send(codi: str, ctx: Any) -> dict:
         return {"estat": "incert", "enviat": None, "missatge": "Comprova Enviats abans de repetir. No reintentes."}
 
 
-TOOLS = (mail_list, mail_unread, mail_search, mail_read, mail_folders, mail_categories)
+from classify import Classifier
+CLASSIFY = Classifier(sys.modules[__name__])
+
+
+def mail_propose_move(message_id: str, folder_id: str) -> dict:
+    """Proposa moure un únic correu d’Outlook a una carpeta existent (id de mail_folders; archive per arxivar). Només a petició expressa. No elimina ni mou a paperera. No modifica fins a mail_confirm_change."""
+    return safe(CLASSIFY.propose_move, message_id, folder_id)
+
+
+def mail_propose_categories(message_id: str, afegir: list[str] | None = None, retirar: list[str] | None = None) -> dict:
+    """Proposa aplicar o retirar categories existents d’un únic correu d’Outlook; conserva les altres. No crea ni elimina categories globals. Requerix mail_confirm_change."""
+    return safe(CLASSIFY.propose_categories, message_id, afegir or [], retirar or [])
+
+
+async def mail_confirm_change(codi: str, ctx: Any) -> dict:
+    """Demana aprovació humana MCP d’una proposta de classificació. PROVA simula sense modificar. No demanes aprovació redundant; no reintentes si falla o es denega."""
+    return await CLASSIFY.confirm(codi, ctx)
+
+
+def mail_change_history(limit: int = 10) -> dict:
+    """Consulta l’historial local de classificacions d’Outlook, inclosos resultats incerts; no desfà canvis."""
+    return safe(CLASSIFY.history, limit)
+
+
+TOOLS = (mail_list, mail_unread, mail_search, mail_read, mail_folders, mail_categories, mail_change_history)
 
 
 def serve():
@@ -510,11 +534,13 @@ def serve():
     server = FastMCP("sebastian-mail", log_level="ERROR")
     for tool in TOOLS:
         server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))(tool)
-    for tool in (mail_propose_send, mail_propose_send_gmail):
+    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_categories):
         server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))(tool)
     from mcp.server.fastmcp import Context
     mail_confirm_send.__annotations__["ctx"] = Context
     server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))(mail_confirm_send)
+    mail_confirm_change.__annotations__["ctx"] = Context
+    server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(mail_confirm_change)
     server.run(transport="stdio")
 
 
