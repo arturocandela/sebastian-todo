@@ -1,4 +1,4 @@
-"""Sebastian Mail 0.1.1: Outlook reading and approved sending, Gmail send-only."""
+"""Sebastian Mail 0.1.2: Outlook reading and approved sending, Gmail send-only."""
 
 import base64
 import fcntl
@@ -13,6 +13,8 @@ import secrets
 import time
 import anyio
 from email.message import EmailMessage
+from email import policy
+from email.utils import formatdate
 from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
@@ -32,6 +34,7 @@ MS_SCOPES = ["https://graph.microsoft.com/" + p for p in
              ("Mail.ReadWrite", "Mail.Send", "MailboxSettings.ReadWrite")]
 GOOGLE_SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
 GMAIL_AUTH = "gmail-send.json"
+GMAIL_FROM = "gmail-from.json"
 META = "id,subject,from,receivedDateTime,isRead,hasAttachments,categories,flag,parentFolderId"
 LIMIT = 20
 MAX_BODY = 12000
@@ -44,6 +47,25 @@ logging.getLogger("urllib3").setLevel(logging.ERROR)
 
 class Stop(Exception):
     pass
+
+
+class SendHTTPError(Exception):
+    def __init__(self, status, reason=""):
+        self.status = status
+        self.reason = reason
+
+
+def error_reason(response):
+    # Never expose the provider's raw error message: it may contain private data.
+    try:
+        reason = response.json().get("error", {}).get("status", "")
+        if reason in {"INVALID_ARGUMENT", "UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND",
+                      "FAILED_PRECONDITION", "RESOURCE_EXHAUSTED", "INTERNAL", "UNAVAILABLE"}:
+            return reason
+    except Exception:
+        pass
+    return ""
+
 
 
 @contextmanager
@@ -308,10 +330,33 @@ def clean_proposals():
             path.unlink()
 
 
+def valid_address(value):
+    return isinstance(value, str) and len(value) <= 254 and bool(re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}", value))
+
+
+def gmail_sender():
+    try:
+        address = read(GMAIL_FROM)["address"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Stop("Configura el remitent Gmail amb set-gmail-from al servidor.")
+    if not valid_address(address):
+        raise Stop("Remitent Gmail incorrecte.")
+    return address
+
+
+def set_gmail_sender():
+    address = input("Adreça principal del compte Gmail autoritzat (no un àlies desconegut): ").strip()
+    if not valid_address(address):
+        raise Stop("Adreça de Gmail incorrecta.")
+    with lock():
+        save(GMAIL_FROM, {"address": address})
+    print("OK: remitent Gmail guardat localment. No s’ha consultat ni enviat cap correu.")
+
+
 def validate_send(provider, recipient, subject, body):
     if provider not in ("outlook", "gmail"):
         raise Stop("Proveïdor incorrecte.")
-    if not isinstance(recipient, str) or len(recipient) > 254 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}", recipient):
+    if not valid_address(recipient):
         raise Stop("Indica una única adreça de correu vàlida, sense noms ni separadors.")
     if not isinstance(subject, str) or not subject.strip() or len(subject) > 160 or any(ord(c) < 32 or ord(c) == 127 for c in subject):
         raise Stop("Assumpte obligatori, màxim 160 caràcters, sense salts de línia.")
@@ -331,9 +376,12 @@ def propose(provider, recipient, subject, body):
             raise Stop("Codi repetit. No s’ha creat cap proposta.")
         p = {"proveidor": provider, "destinatari": recipient, "assumpte": subject, "cos": body,
              "expires": time.time() + 1800}
+        if provider == "gmail":
+            p["remitent"] = gmail_sender()
         save(path.name, p)
     return {"estat": "pendent", "codi": code, "proveidor": provider, "destinatari": recipient,
-            "assumpte": subject, "cos": body, "enviat": False}
+            "assumpte": subject, "cos": body, "enviat": False,
+            **({"remitent": p["remitent"]} if provider == "gmail" else {})}
 
 
 def mail_propose_send(destinatari: str, assumpte: str, cos: str) -> dict:
@@ -355,7 +403,9 @@ def send_http(p, key):
         expected = 202
     elif p["proveidor"] == "gmail":
         url = GMAIL + "messages/send"
-        msg = EmailMessage()
+        msg = EmailMessage(policy=policy.SMTP)
+        msg["From"] = p["remitent"]
+        msg["Date"] = formatdate(usegmt=True)
         msg["To"] = p["destinatari"]
         msg["Subject"] = p["assumpte"]
         msg.set_content(p["cos"])
@@ -367,7 +417,7 @@ def send_http(p, key):
     with HTTP.post(url, headers={"Authorization": "Bearer " + key}, json=payload,
                    timeout=25, allow_redirects=False) as response:
         if response.status_code != expected:
-            raise Stop(f"API HTTP {response.status_code}. Resultat no confirmat.")
+            raise SendHTTPError(response.status_code, error_reason(response))
         if expected == 200 and not response.json().get("id"):
             raise Stop("Gmail no ha retornat cap identificador d’enviament.")
 
@@ -383,6 +433,8 @@ def consume_and_send(path, p):
         clean_proposals()
         if not path.exists() or read(path.name) != p:
             return {"estat": "proposta consumida o caducada", "enviat": False}
+        if p["proveidor"] == "gmail" and gmail_sender() != p.get("remitent"):
+            return {"estat": "remitent modificat", "enviat": False, "missatge": "No s’ha enviat res. Prepara una nova proposta si ho demana la persona."}
         # Consume BEFORE the network call. A timeout/crash cannot resend the same code.
         path.unlink()
         fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
@@ -392,8 +444,16 @@ def consume_and_send(path, p):
             os.close(fd)
     try:
         send_http(p, key)
-    except Exception:
+    except SendHTTPError as exc:
+        # A provider rejection is not the same as a timeout or unknown 5xx outcome.
+        rejected = exc.status in (400, 401, 403, 404, 413, 415, 422)
+        return {"estat": "rebutjat pel proveïdor" if rejected else "incert",
+                "aprovacio_humana": "acceptada", "enviat": False if rejected else None,
+                "http": exc.status, "motiu_api": exc.reason,
+                "missatge": "No reintentes automàticament. Revisa la incidència i Enviats abans de repetir."}
+    except Exception as exc:
         return {"estat": "incert", "aprovacio_humana": "acceptada", "enviat": None,
+                "tipus_error": type(exc).__name__,
                 "missatge": "Comprova la carpeta Enviats manualment abans de repetir. No crees una altra proposta automàticament."}
     return {"estat": "acceptat pel proveïdor", "aprovacio_humana": "acceptada", "enviat": True,
             "proveidor": p["proveidor"], "destinatari": p["destinatari"],
@@ -412,7 +472,10 @@ async def mail_confirm_send(codi: str, ctx: Any) -> dict:
                 path = proposal_path(codi)
                 p = read(path.name)
             validate_send(p["proveidor"], p["destinatari"], p["assumpte"], p["cos"])
+            if p["proveidor"] == "gmail" and not valid_address(p.get("remitent")):
+                raise Stop("Proposta antiga. Configura remitent i prepara una nova proposta.")
             message = (f"ENVIAR CORREU DES DE {p['proveidor'].upper()}?\n"
+                       + (f"Remitent: {p['remitent']}\n" if p["proveidor"] == "gmail" else "") +
                        f"Codi: {codi}\nDestinatari: {p['destinatari']}\nAssumpte: {p['assumpte']}\n"
                        f"Cos complet:\n{p['cos']}\n-- Fi del correu --")
         except Exception:
@@ -469,13 +532,15 @@ def main(args):
             request(GRAPH, "mailFolders/inbox", key, {"$select": "id"})
             request(GRAPH, "outlook/masterCategories", key, {"$select": "id"})
             print("OK: renovació OAuth i accés Outlook i categories. No s’ha modificat res.")
+        case ["set-gmail-from"]:
+            set_gmail_sender()
         case ["verify", "gmail"]:
             google_token(force=True)
             print("OK: renovació OAuth Gmail només enviament. No s’ha consultat ni enviat cap correu.")
         case ["serve"]:
             serve()
         case _:
-            raise Stop("Usa login-outlook | login-gmail FITXER.json | verify outlook | verify gmail | serve.")
+            raise Stop("Usa login-outlook | login-gmail FITXER.json | set-gmail-from | verify outlook | verify gmail | serve.")
 
 
 if __name__ == "__main__":

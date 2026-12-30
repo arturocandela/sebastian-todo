@@ -89,8 +89,11 @@ async def test_send():
             assert r["enviat"] == (action == "accept")
             assert "error" in await m.mail_confirm_send(p["codi"], ctx)
         assert send.call_count == 1 and ms.call_count == 1 and not google.called
+        assert "error" in m.mail_propose_send_gmail("demo@example.invalid", "Demo", "Text exact")
+        with m.lock():
+            m.save(m.GMAIL_FROM, {"address": "sender@example.invalid"})
         p = m.mail_propose_send_gmail("demo@example.invalid", "Demo", "Text exact")
-        assert p["proveidor"] == "gmail"
+        assert p["proveidor"] == "gmail" and p["remitent"] == "sender@example.invalid"
         r = await m.mail_confirm_send(p["codi"], ctx)
         assert r["enviat"] is True and send.call_args.args[1] == "demo-google"
         assert google.call_count == 1 and ms.call_count == 1
@@ -100,12 +103,23 @@ async def test_send():
         assert r["enviat"] is None
         assert "error" in await m.mail_confirm_send(p["codi"], ctx)
         assert send.call_count == 3
+        send.side_effect = m.SendHTTPError(403, "PERMISSION_DENIED")
+        p = m.mail_propose_send_gmail("demo@example.invalid", "Demo", "Text exact")
+        r = await m.mail_confirm_send(p["codi"], ctx)
+        assert r["enviat"] is False and r["http"] == 403 and r["motiu_api"] == "PERMISSION_DENIED"
+        assert "error" in await m.mail_confirm_send(p["codi"], ctx)
+        send.side_effect = None
+        p = m.mail_propose_send_gmail("demo@example.invalid", "Demo", "Text exact")
+        with m.lock():
+            m.save(m.GMAIL_FROM, {"address": "changed@example.invalid"})
+        r = await m.mail_confirm_send(p["codi"], ctx)
+        assert r["enviat"] is False and send.call_count == 4
     for provider, status in (("outlook", 202), ("gmail", 200)):
         with patch.object(m.HTTP, "post") as post:
             res = post.return_value.__enter__.return_value
             res.status_code = status
             res.json.return_value = {"id": "demo"}
-            p = {"proveidor": provider, "destinatari": "demo@example.invalid", "assumpte": "Demo", "cos": "Text exact"}
+            p = {"proveidor": provider, "remitent": "sender@example.invalid", "destinatari": "demo@example.invalid", "assumpte": "Demo", "cos": "Text exact"}
             m.send_http(p, "demo-token")
             assert post.call_count == 1 and post.call_args.kwargs["allow_redirects"] is False
             payload = post.call_args.kwargs["json"]
@@ -116,6 +130,7 @@ async def test_send():
                 assert post.call_args.args[0] == m.GMAIL + "messages/send"
                 msg = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(payload["raw"]))
                 assert msg["To"] == p["destinatari"] and msg["Subject"] == "Demo"
+                assert msg["From"] == p["remitent"] and msg["Date"]
                 assert msg.get_content().strip() == "Text exact"
 
 

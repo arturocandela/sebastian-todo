@@ -1,4 +1,4 @@
-# Sebastian Mail 0.1.1 — Outlook i enviament explícit Gmail
+# Sebastian Mail 0.1.2 — Outlook i enviament explícit Gmail
 
 Outlook personal és el compte predeterminat: lectura, cerca, carpetes i categories. Gmail personal no té cap ferramenta de lectura ni de cerca; només permet preparar i enviar correus quan la persona demana explícitament usar Gmail. No hi ha fallback automàtic de compte.
 
@@ -26,7 +26,10 @@ Gmail API: `https://www.googleapis.com/auth/gmail.send`, sense `gmail.modify` ni
 .venv/bin/python mail.py verify outlook
 .venv/bin/python mail.py login-gmail /ruta/privada/client.json
 .venv/bin/python mail.py verify gmail
+.venv/bin/python mail.py set-gmail-from
 ```
+
+Configura l’adreça principal del compte Gmail autoritzat amb `set-gmail-from`. Es guarda localment, es mostra en l’aprovació i s’inclou en la capçalera MIME From. No es consulta el perfil remot. Si s’actualitza des de la 0.1.1 i el token `gmail-send.json` ja funciona no cal tornar a autoritzar.
 
 El flux de Gmail escolta temporalment en `127.0.0.1:8766`. Si el servidor és remot, crea un túnel SSH des de l’equip amb navegador: `ssh -L 8766:127.0.0.1:8766 USUARI@SERVIDOR`. Obri l’URL del consentiment des d’eixe equip. `verify gmail` comprova renovació OAuth, no consulta la bústia ni realitza enviaments. Prova el flux real després d'activar MCP, amb un missatge de prova a un destinatari que controles.
 
@@ -41,7 +44,7 @@ hermes -p sebastian mcp test mail_personal
 
 Si ja està registrat, conserva la configuració i reinicia el gateway després d'actualitzar els fitxers. Les ferramentes `mail_list`, `mail_unread`, `mail_search`, `mail_read`, `mail_folders` i `mail_categories` només consulten Outlook. Els llistats es limiten a 20 correus; si apareix `mes_resultats`, no s’ha consultat tot el conjunt. La cerca es limita a la safata d’entrada. La lectura del cos retorna un màxim de 12.000 caràcters. No carrega adjunts ni imatges remotes.
 
-Per preparar un correu nou, usa `mail_propose_send` (Outlook) o `mail_propose_send_gmail` (Gmail només a petició expressa). El codi de proposta caduca en 30 minuts. `mail_confirm_send` demana una única aprovació humana MCP mostrant compte, destinatari, assumpte i cos complet. Prova amb `PROVA` i accepta/rebutja: no envia res. No habilites enviaments reals si no apareix la confirmació humana. De moment s'admet un destinatari, assumpte de fins a 160 caràcters i cos de text de fins a 1.600 caràcters, sense adjunts, CC/BCC o resposta de fil. Si el proveïdor accepta l'enviament no implica entrega. Un intent incert consumeix el codi: comprova manualment Enviats abans de tornar a proposar. No reintentes ni canvies de compte automàticament.
+Per preparar un correu nou, usa `mail_propose_send` (Outlook) o `mail_propose_send_gmail` (Gmail només a petició expressa). El codi de proposta caduca en 30 minuts. `mail_confirm_send` demana una única aprovació humana MCP mostrant compte, destinatari, assumpte i cos complet. Prova amb `PROVA` i accepta/rebutja: no envia res. No habilites enviaments reals si no apareix la confirmació humana. De moment s'admet un destinatari, assumpte de fins a 160 caràcters i cos de text de fins a 1.600 caràcters, sense adjunts, CC/BCC o resposta de fil. Si el proveïdor accepta l'enviament no implica entrega. Els errors HTTP mostren el codi i un motiu limitat, sense imprimir la resposta privada del proveïdor. Un intent incert consumeix el codi: comprova manualment Enviats abans de tornar a proposar. No reintentes ni canvies de compte automàticament.
 
 ## Seguretat i privacitat
 
