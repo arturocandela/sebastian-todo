@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 import sebastian as s
+from projectes import bind, summarize
 
 
 class Remote:
@@ -30,6 +32,50 @@ class Remote:
             self.raw = body
             self.etag += 1
         return dict(file={}, id="abc", eTag=str(self.etag), size=len(self.raw))
+
+
+def test_projects():
+    rows = [
+        "(A) Primera +Demo +demo +Alt @Casa @casa due:2030-01-01 plan:2030-01-02 est:1h",
+        "(B) Segona +DEMO @Ordinador due:2030-01-02 est:30m",
+        "Tercera +Demo due:2030-02-30 plan:2030-01-03 est:2h est:3m",
+        "Quarta +Demostracio @Casa due:2030-01-03",
+        "Quinta +Demo due:2030-01-03 due:2030-01-04 plan:bad est:0m",
+        "Sense etiqueta correu@example.invalid",
+        "Prova +Prova +AlgunDia",
+        "(C) Sisena +Dèmo est:1h",
+        "(C) Setena +De\u0300mo est:45m",
+    ]
+    with patch.object(s, "todo_list", return_value={"pendents": rows}) as reader:
+        projects, contexts, summary = bind(s.todo_list)
+        assert projects(limit=0)["error"]
+        reader.assert_not_called()
+        result = projects()
+        assert result["total_pendents"] == len(rows) and result["sense_projecte"] == 1
+        demo = next(p for p in result["projectes"] if p["nom"].casefold() == "+demo")
+        assert demo["pendents"] == 4 and len(demo["variants"]) == 3
+        assert next(p for p in result["projectes"] if len(p["variants"]) == 2)["pendents"] == 2
+        assert {p["nom"] for p in result["projectes"]} >= {"+Prova", "+AlgunDia"}
+        assert projects(text="demo", limit=1)["mes_resultats"] is True
+        assert projects(text="demo", limit=1, offset=1)["mes_resultats"] is False
+        assert contexts()["sense_context"] == 6
+        assert next(p for p in contexts()["contextos"] if p["nom"] == "@Casa")["pendents"] == 2
+        assert summary("Demo")["pendents"] == 4
+        assert summary("DemoX")["error"]
+        assert summary("Demo +Alt")["error"]
+    result = summarize(rows, "+Demo", 1, 0, date(2030, 1, 2))
+    assert result["pendents"] == 4 and len(result["tasques"]) == 1 and result["mes_resultats"]
+    assert result["vencudes"] == 1 and result["vencen_hui"] == 1
+    assert result["proper_venciment"] == "2030-01-02"
+    assert result["estimacio_minuts_coneguts"] == 90 and result["tasques_sense_estimacio_valida"] == 2
+    assert result["prioritats"] == {"A": 1, "B": 1, "sense": 2}
+    assert result["camps"]["due"] == {"valid": 2, "absent": 0, "invalid": 1, "repetit": 1}
+    assert result["camps"]["est"] == {"valid": 2, "absent": 0, "invalid": 1, "repetit": 1}
+    assert result["tasques_amb_avisos"] == 3
+    assert "plan_posterior_a_due" in result["tasques"][0]["avisos"]
+    assert summarize(rows, "+Demostracio", 20, 0, date(2030, 1, 2))["estimacio_minuts_coneguts"] is None
+    assert bind(lambda: {"error": "offline"})[0]() == {"error": "offline"}
+    assert "error" in bind(lambda: {"pendents": [1]})[1]()
 
 
 async def test():
@@ -71,6 +117,14 @@ async def test():
             assert len(r.calls) == 3
             r.calls.clear()
             assert s.todo_list()["pendents"] == [task] and len(r.calls) == 1
+            r.calls.clear()
+            (s.HOME / "write").unlink()
+            assert s.todo_projects()["projectes"][0]["pendents"] == 1
+            assert s.todo_contexts()["sense_context"] == 1
+            assert s.todo_project_summary("Demo")["pendents"] == 1
+            assert len(r.calls) == 3 and r.raw == old
+            assert not (s.HOME / "anterior.txt").exists()
+            s.save("write", b"yes")
             r.etag += 1
             r.raw += b"Extern\n"
             assert s.todo_list()["pendents"] == [task, "Extern"]
@@ -118,22 +172,34 @@ async def test():
         async with stdio_client(params) as (rd, w):
             async with ClientSession(rd, w) as c:
                 await c.initialize()
-                assert {t.name for t in (await c.list_tools()).tools} == {
+                tools = (await c.list_tools()).tools
+                assert {t.name for t in tools} == {
                     "todo_list",
                     "todo_add",
                     "todo_complete",
                     "todo_update",
+                    "todo_projects",
+                    "todo_contexts",
+                    "todo_project_summary",
                 }
+                for t in tools:
+                    if t.name in {"todo_projects", "todo_contexts", "todo_project_summary"}:
+                        assert t.annotations.readOnlyHint is True
+                result = await c.call_tool("todo_projects", {"limit": 0})
+                assert "Límit" in result.content[0].text
+                result = await c.call_tool("todo_project_summary", {"projecte": "Demo"})
+                assert "login" in result.content[0].text
                 result = await c.call_tool(
                     "todo_update", {"line": "Test", "new_line": "Nova"}
                 )
                 assert "lectura" in result.content[0].text
         print(
-            "OK · edició, format, duplicats, conflictes, memòria cau, escriptura simulada i MCP stdio (4 ferramentes)"
+            "OK · edició, format, duplicats, conflictes, memòria cau, escriptura simulada i MCP stdio (7 ferramentes)"
         )
 
 
 if __name__ == "__main__":
+    test_projects()
     asyncio.run(test())
 
 with tempfile.TemporaryDirectory() as home, patch.object(s, "HOME", Path(home)):

@@ -18,7 +18,7 @@ L’instal·lador base prepara dos entorns Python 3.12 i executa les proves amb 
 
 | Component | Què fa |
 |---|---|
-| [todo](todo/) | Llig i actualitza tasques amb Microsoft Graph. Detecta duplicats i comprova canvis de versió. |
+| [todo](todo/) | Llig i actualitza tasques amb Microsoft Graph. Detecta duplicats, comprova canvis de versió i consulta projectes i contextos. |
 | [agenda](agenda/) | Consulta ocupació, calcula buits i gestiona propostes d’un sol bloc. |
 | [mail](mail/) | Consulta i classifica Outlook, envia correus amb aprovació humana i aprén preferències localment. Gmail només permet l’enviament explícit. Instal·lació opcional i independent. |
 | [hermes](hermes/) | Conté instruccions genèriques i tres resums opcionals per Telegram. |
