@@ -1,4 +1,4 @@
-"""Sebastian Mail 0.2: Outlook reading and approved sending, Gmail send-only."""
+"""Sebastian Mail 0.2.1: Outlook reading and approved sending, Gmail send-only."""
 
 import base64
 import fcntl
@@ -518,6 +518,16 @@ async def mail_confirm_change(codi: str, ctx: Any) -> dict:
     return await CLASSIFY.confirm(codi, ctx)
 
 
+def mail_propose_batch(codis: list[str]) -> dict:
+    """Agrupa de 2 a 5 propostes PENDENTS de classificació Outlook (una per correu). Només a petició expressa; no agrupa enviaments ni confirma res. No confirmes els codis individuals: usa mail_confirm_batch amb el codi nou."""
+    return safe(CLASSIFY.propose_batch, codis)
+
+
+async def mail_confirm_batch(codi: str, ctx: Any) -> dict:
+    """Demana una única aprovació humana del lot complet. PROVA simula sense modificar. Si falla un element, es deté el lot; no reintentes automàticament ni confirmes les propostes individuals."""
+    return await CLASSIFY.confirm_batch(codi, ctx)
+
+
 def mail_change_history(limit: int = 10) -> dict:
     """Consulta l’historial local de classificacions d’Outlook, inclosos resultats incerts; no desfà canvis."""
     return safe(CLASSIFY.history, limit)
@@ -534,13 +544,15 @@ def serve():
     server = FastMCP("sebastian-mail", log_level="ERROR")
     for tool in TOOLS:
         server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))(tool)
-    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_categories):
+    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_categories, mail_propose_batch):
         server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))(tool)
     from mcp.server.fastmcp import Context
     mail_confirm_send.__annotations__["ctx"] = Context
     server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))(mail_confirm_send)
     mail_confirm_change.__annotations__["ctx"] = Context
     server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(mail_confirm_change)
+    mail_confirm_batch.__annotations__["ctx"] = Context
+    server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(mail_confirm_batch)
     server.run(transport="stdio")
 
 

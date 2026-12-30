@@ -68,9 +68,10 @@ class Classifier:
 
     def clean(self):
         now = time.time()
-        for p in self.b.ROOT.glob("classify-*.json"):
-            if self.b.read(p.name)["expires"] <= now:
-                p.unlink()
+        for pattern in ("classify-*.json", "batch-*.json"):
+            for p in self.b.ROOT.glob(pattern):
+                if self.b.read(p.name)["expires"] <= now:
+                    p.unlink()
         for p in self.b.ROOT.glob("change-*.json"):
             if self.b.read(p.name)["data"] + 30 * 86400 <= now:
                 p.unlink()
@@ -143,53 +144,65 @@ class Classifier:
             after_id = r.json()["id"]
         return self.message(key, after_id)
 
+    def preflight(self, key, path, p, code):
+        if p.get("expires", 0) <= time.time() or not path.exists() or self.b.read(path.name) != p:
+            return None, {"estat": "caducat o consumit", "escriptura": False}
+        current = self.message(key, p["before"]["id"])
+        if current != p["before"]:
+            return None, {"estat": "conflicte", "escriptura": False, "missatge": "El correu ha canviat. No repetisques automàticament."}
+        if p["action"] == "move":
+            guards = self.guards(key)
+            if self.destination(key, p["target"]["id"], guards) != p["target"] or self.destination(key, current["folder"], guards)["name"] != p["source_name"]:
+                return None, {"estat": "carpeta modificada", "escriptura": False}
+        elif p["action"] == "categories":
+            new = set(p["target"]) - set(current["categories"])
+            if not new <= self.category_names(key):
+                return None, {"estat": "categories modificades", "escriptura": False}
+        else:
+            return None, {"error": "Operació incorrecta", "escriptura": False}
+        if self.path(code, "change").exists():
+            return None, {"estat": "intent anterior", "escriptura": None, "missatge": "Revisa Outlook. No reintentes."}
+        return current, None
+
+    def commit_locked(self, key, path, p, code):
+        current, error = self.preflight(key, path, p, code)
+        if error:
+            return error
+        # Persist an attempt before issuing the write; never repeat after uncertainty.
+        hist = self.path(code, "change")
+        entry = {"codi": code, "data": time.time(), "estat": "incert", "action": p["action"],
+                 "before": current, "target": p["target"]}
+        self.b.save(hist.name, entry)
+        path.unlink()
+        fd = os.open(self.b.ROOT, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            after = self.write(key, p)
+            if p["action"] == "move":
+                valid = after["folder"] == p["target"]["id"] and sorted(after["categories"]) == sorted(current["categories"])
+            else:
+                valid = after["folder"] == current["folder"] and sorted(after["categories"]) == sorted(p["target"])
+            if not valid:
+                raise self.b.Stop("Canvi no verificat.")
+            entry.update(estat="verificat", after=after)
+            self.b.save(hist.name, entry)
+            return {"estat": "verificat", "codi": code, "escriptura": True, "aprovacio_humana": "acceptada", "id": after["id"]}
+        except self.b.SendHTTPError as e:
+            return {"estat": "incert", "http": e.status, "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}
+        except Exception:
+            return {"estat": "incert", "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}
+
+
     def commit(self, path, p, code):
         key = self.b.ms_token()
         with self.b.lock():
             self.clean()
-            if not path.exists() or self.b.read(path.name) != p:
-                return {"estat": "caducat o consumit", "escriptura": False}
-            current = self.message(key, p["before"]["id"])
-            if current != p["before"]:
-                return {"estat": "conflicte", "escriptura": False, "missatge": "El correu ha canviat. No repetisques automàticament."}
-            if p["action"] == "move":
-                guards = self.guards(key)
-                if self.destination(key, p["target"]["id"], guards) != p["target"] or self.destination(key, current["folder"], guards)["name"] != p["source_name"]:
-                    return {"estat": "carpeta modificada", "escriptura": False}
-            elif p["action"] == "categories":
-                new = set(p["target"]) - set(current["categories"])
-                if not new <= self.category_names(key):
-                    return {"estat": "categories modificades", "escriptura": False}
-            else:
-                return {"error": "Operació incorrecta", "escriptura": False}
-            # Persist an attempt before issuing the write; never repeat after uncertainty.
-            hist = self.path(code, "change")
-            if hist.exists():
-                return {"estat": "intent anterior", "escriptura": None, "missatge": "Revisa Outlook. No reintentes."}
-            entry = {"codi": code, "data": time.time(), "estat": "incert", "action": p["action"],
-                     "before": current, "target": p["target"]}
-            self.b.save(hist.name, entry)
-            path.unlink()
-            fd = os.open(self.b.ROOT, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            try:
-                after = self.write(key, p)
-                if p["action"] == "move":
-                    valid = after["folder"] == p["target"]["id"] and sorted(after["categories"]) == sorted(current["categories"])
-                else:
-                    valid = after["folder"] == current["folder"] and sorted(after["categories"]) == sorted(p["target"])
-                if not valid:
-                    raise self.b.Stop("Canvi no verificat.")
-                entry.update(estat="verificat", after=after)
-                self.b.save(hist.name, entry)
-                return {"estat": "verificat", "codi": code, "escriptura": True, "aprovacio_humana": "acceptada", "id": after["id"]}
-            except self.b.SendHTTPError as e:
-                return {"estat": "incert", "http": e.status, "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}
-            except Exception:
-                return {"estat": "incert", "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}
+            if self.reserved(code):
+                return {"estat": "reservat en un lot", "escriptura": False}
+            return self.commit_locked(key, path, p, code)
 
     async def confirm(self, code, ctx):
         trial = code == "PROVA"
@@ -199,6 +212,8 @@ class Classifier:
             else:
                 with self.b.lock():
                     self.clean()
+                    if self.reserved(code):
+                        raise self.b.Stop("Proposta reservada en un lot.")
                     path = self.path(code)
                     p = self.b.read(path.name)
                 preview = self.preview(p, code)
@@ -210,13 +225,129 @@ class Classifier:
             return {"estat": "simulació", "resposta": result.action, "escriptura": False}
         if result.action != "accept" or result.content not in (None, {}):
             with self.b.lock():
-                if path.exists() and self.b.read(path.name) == p:
+                if not self.reserved(code) and path.exists() and self.b.read(path.name) == p:
                     path.unlink()
             return {"estat": "denegat o cancel·lat", "escriptura": False}
         try:
             return await anyio.to_thread.run_sync(self.commit, path, p, code)
         except Exception:
             return {"estat": "incert", "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}
+
+    def reserved(self, code):
+        return any(code in self.b.read(f.name).get("codes", []) for f in self.b.ROOT.glob("batch-*.json"))
+
+    def batch_preview(self, b, code):
+        lines = [f"CLASSIFICAR {len(b['codes'])} CORREUS D’OUTLOOK? Lot {code}",
+                 "S’aplicaran en ordre. En cas d’error, es detindrà el lot."]
+        for n, (item_code, p) in enumerate(zip(b["codes"], b["items"]), 1):
+            lines.append(f"\n{n}. " + self.preview(p, item_code).split("\n", 2)[2])
+        result = "\n".join(lines)
+        if len(result) > 2800:
+            raise self.b.Stop("La proposta no cap en una aprovació segura. Reduïx el lot.")
+        return result
+
+    def propose_batch(self, codes):
+        if not isinstance(codes, list) or not 2 <= len(codes) <= 5 or any(not isinstance(c, str) for c in codes) or len(set(codes)) != len(codes):
+            raise self.b.Stop("Indica de dos a cinc codis de classificació diferents.")
+        with self.b.lock():
+            self.clean()
+            if len(list(self.b.ROOT.glob("batch-*.json"))) >= 5:
+                raise self.b.Stop("Massa lots pendents.")
+            items = []
+            for code in codes:
+                if self.reserved(code):
+                    raise self.b.Stop("Una proposta ja pertany a un altre lot.")
+                path = self.path(code)
+                if not path.exists() or self.path(code, "change").exists():
+                    raise self.b.Stop("Una proposta no està pendent o ja s’ha intentat.")
+                items.append(self.b.read(path.name))
+            if len({p["before"]["id"] for p in items}) != len(items):
+                raise self.b.Stop("Un lot només admet una operació per correu.")
+            b = {"codes": codes, "items": items, "expires": min(p["expires"] for p in items), "state": "pending"}
+            code = secrets.token_hex(8)
+            path = self.path(code, "batch")
+            if path.exists():
+                raise self.b.Stop("Codi repetit.")
+            preview = self.batch_preview(b, code)
+            self.b.save(path.name, b)
+        return {"estat": "pendent", "codi": code, "proposta": preview, "escriptura": False}
+
+    def discard_batch_items(self, b):
+        for code, p in zip(b["codes"], b["items"]):
+            path = self.path(code)
+            if path.exists() and self.b.read(path.name) == p:
+                path.unlink()
+
+    def commit_batch(self, path, b):
+        key = self.b.ms_token()
+        with self.b.lock():
+            self.clean()
+            if not path.exists() or self.b.read(path.name) != b or b.get("state") != "pending":
+                return {"estat": "lot caducat o consumit", "escriptura": False}
+            # Preflight ALL messages before the first write.
+            for code, p in zip(b["codes"], b["items"]):
+                _, error = self.preflight(key, self.path(code), p, code)
+                if error:
+                    path.unlink()
+                    self.discard_batch_items(b)
+                    return {"estat": "lot cancel·lat abans d’escriure", "escriptura": False, "codi_conflicte": code, "detall": error}
+            # Claim the batch before writes; a crash leaves its items reserved until expiry.
+            self.b.save(path.name, {**b, "state": "executing"})
+            fd = os.open(self.b.ROOT, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            results = []
+            for code, p in zip(b["codes"], b["items"]):
+                try:
+                    result = self.commit_locked(key, self.path(code), p, code)
+                except Exception:
+                    result = {"estat": "incert", "escriptura": None}
+                results.append({"codi": code, **result})
+                if result.get("escriptura") is not True:
+                    break
+            # Remaining items are no longer approved; new proposals are required.
+            self.discard_batch_items(b)
+            path.unlink()
+            verified = sum(r.get("escriptura") is True for r in results)
+            uncertain = sum(r.get("escriptura") is None for r in results)
+            not_executed = len(b["codes"]) - len(results)
+            failed = sum(r.get("escriptura") is False for r in results)
+            return {"estat": "verificat" if verified == len(b["codes"]) else "lot detingut",
+                    "aprovacio_humana": "acceptada", "verificats": verified,
+                    "incerts": uncertain, "fallits": failed, "no_executats": not_executed,
+                    "resultats": results, "missatge": "No reintentes ni desfàs automàticament; revisa els canvis en Outlook."}
+
+    async def confirm_batch(self, code, ctx):
+        trial = code == "PROVA"
+        try:
+            if trial:
+                preview = "PROVA de lot d’Outlook. No es modificarà cap correu."
+            else:
+                with self.b.lock():
+                    self.clean()
+                    path = self.path(code, "batch")
+                    b = self.b.read(path.name)
+                    if b.get("state") != "pending":
+                        raise self.b.Stop("Lot ja iniciat. Revisa l’historial.")
+                preview = self.batch_preview(b, code)
+            with anyio.fail_after(120):
+                result = await ctx.session.elicit_form(message=preview, requestedSchema={"type": "object", "properties": {}}, related_request_id=ctx.request_id)
+        except Exception:
+            return {"estat": "sense confirmació", "escriptura": False, "missatge": "No reintentes automàticament."}
+        if trial:
+            return {"estat": "simulació", "resposta": result.action, "escriptura": False}
+        if result.action != "accept" or result.content not in (None, {}):
+            with self.b.lock():
+                if path.exists() and self.b.read(path.name) == b:
+                    path.unlink()
+                    self.discard_batch_items(b)
+            return {"estat": "denegat o cancel·lat", "escriptura": False}
+        try:
+            return await anyio.to_thread.run_sync(self.commit_batch, path, b)
+        except Exception:
+            return {"estat": "incert", "escriptura": None, "missatge": "Revisa Outlook i l’historial abans de repetir."}
 
     def history(self, limit):
         if type(limit) is not int or not 1 <= limit <= 20:

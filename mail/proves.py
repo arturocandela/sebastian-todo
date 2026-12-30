@@ -199,8 +199,66 @@ async def test_classify():
                 assert req.call_args.kwargs["allow_redirects"] is False
 
 
+async def test_batch():
+    with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), patch.object(m, "ms_token", return_value="demo"):
+        messages = {f"m{i}": {"id": f"m{i}", "parentFolderId": "inbox", "categories": [], "changeKey": "v1", "subject": f"Demo {i}", "isDraft": False} for i in range(1, 5)}
+        def request(base, route, key, params=None):
+            if route.startswith("messages/"):
+                return dict(messages[route.split("/")[1]])
+            if route == "outlook/masterCategories":
+                return {"value": [{"displayName": "Demo"}]}
+            raise AssertionError(route)
+        writes = []
+        fail = None
+        def write(key, p):
+            mid = p["before"]["id"]
+            writes.append(mid)
+            if mid == fail:
+                raise TimeoutError
+            messages[mid]["categories"] = p["target"]
+            messages[mid]["changeKey"] += "x"
+            return m.CLASSIFY.message(key, mid)
+        async def elicit(**kw):
+            assert "CLASSIFICAR" in kw["message"]
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+        ctx = SimpleNamespace(session=SimpleNamespace(elicit_form=elicit), request_id=1)
+        with patch.object(m, "request", side_effect=request), patch.object(m.CLASSIFY, "write", side_effect=write):
+            def batch(*ids):
+                codes = [m.mail_propose_categories(mid, ["Demo"])["codi"] for mid in ids]
+                return codes, m.mail_propose_batch(codes)["codi"]
+            codes, b = batch("m1", "m2")
+            assert "error" in m.mail_propose_batch(codes)
+            assert (await m.mail_confirm_change(codes[0], ctx))["escriptura"] is False
+            action = "decline"
+            assert (await m.mail_confirm_batch(b, ctx))["escriptura"] is False and not writes
+            assert not m.CLASSIFY.path(codes[0]).exists()
+            codes, b = batch("m1", "m2")
+            messages["m2"]["changeKey"] = "edited"
+            action = "accept"
+            assert (await m.mail_confirm_batch(b, ctx))["escriptura"] is False and not writes
+            codes, b = batch("m1", "m2")
+            result = await m.mail_confirm_batch(b, ctx)
+            assert result["verificats"] == 2 and writes == ["m1", "m2"], result
+            assert (await m.mail_confirm_batch(b, ctx))["escriptura"] is False
+            assert len(m.mail_change_history()["canvis"]) == 2
+            # A duplicate message cannot be approved twice in one batch.
+            q1 = m.mail_propose_categories("m3", ["Demo"])["codi"]
+            q2 = m.mail_propose_categories("m3", ["Demo"])["codi"]
+            assert "error" in m.mail_propose_batch([q1, q2])
+            # A timeout stops the batch, leaving a journal for the uncertain item.
+            messages["m1"]["categories"] = []
+            messages["m1"]["changeKey"] += "y"
+            codes, b = batch("m1", "m3", "m4")
+            fail = "m3"
+            result = await m.mail_confirm_batch(b, ctx)
+            assert result["verificats"] == 1 and result["incerts"] == 1 and result["no_executats"] == 1, result
+            assert writes == ["m1", "m2", "m1", "m3"] and messages["m4"]["categories"] == []
+            assert not m.CLASSIFY.path(codes[2]).exists()
+            assert (await m.mail_confirm_batch(b, ctx))["escriptura"] is False
+
+
 async def test_mcp():
-    decisions = iter(("decline", "accept", "cancel", "decline", "accept", "cancel"))
+    decisions = iter(("decline", "accept", "cancel") * 3)
     async def callback(context, params):
         assert params.requestedSchema == {"type": "object", "properties": {}}
         action = next(decisions)
@@ -212,7 +270,7 @@ async def test_mcp():
             async with ClientSession(r, w, elicitation_callback=callback) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_categories", "mail_confirm_change"}
+                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch"}
                 for t in tools:
                     assert "proveidor" not in t.inputSchema.get("properties", {})
                     if t.name in {f.__name__ for f in m.TOOLS}:
@@ -225,6 +283,9 @@ async def test_mcp():
                 for action in ("decline", "accept", "cancel"):
                     result = await session.call_tool("mail_confirm_change", {"codi": "PROVA"})
                     assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "escriptura": False}
+                for action in ("decline", "accept", "cancel"):
+                    result = await session.call_tool("mail_confirm_batch", {"codi": "PROVA"})
+                    assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "escriptura": False}
 
 
 if __name__ == "__main__":
@@ -233,5 +294,6 @@ if __name__ == "__main__":
     test()
     asyncio.run(test_send())
     asyncio.run(test_classify())
+    asyncio.run(test_batch())
     asyncio.run(test_mcp())
     print("OK: proves de Mail i MCP sense comptes reals.")
