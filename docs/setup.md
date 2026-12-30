@@ -70,6 +70,12 @@ Pausa el client MCP i les rutines abans de canviar les credencials i la selecci�
 
 Copia els fitxers `agenda/*.example.toml` com a `planning.toml` i `calendari_escolar.toml` dins d’agenda per a personalitzar-los. No puges les còpies. Els extrems de les vacances són inclusius. El filtre opcional compara la jornada completa amb un patró setmanal. Una reunió coincident pot quedar oculta. Revisa els intervals omesos abans de reservar. La consulta busy conserva els intervals originals.
 
+## Correu personal (opcional)
+
+Sebastian Mail permet consultar, cercar, classificar i enviar correus d’Outlook personal. Gmail només permet enviar quan es demana explícitament. Els canvis de correu i els enviaments requerixen aprovació humana. Les preferències de classificació es calculen localment a partir de canvis verificats, sense escriptura automàtica.
+
+El component s’instal·la de manera independent de Todo i Calendar. Consulta la [guia de Sebastian Mail](https://github.com/arturocandela/sebastian-todo/tree/main/mail) per a les proves, els permisos OAuth i el registre MCP. No cal instal·lar-lo per a utilitzar les altres ferramentes.
+
 ## Hermes Agent
 
 Amb un perfil propi anomenat sebastian, registra els servidors que necessites.
