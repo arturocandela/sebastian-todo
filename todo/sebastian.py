@@ -328,6 +328,10 @@ def todo_update(line: str, new_line: str) -> dict:
     return data if isinstance(data, dict) else {"estat": data, "nova": new_line}
 
 
+from projectes import bind as bind_projects
+todo_projects, todo_contexts, todo_project_summary = bind_projects(todo_list)
+
+
 def serve():
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.server import Settings
@@ -336,6 +340,9 @@ def serve():
     server = FastMCP("sebastian-todo", log_level="ERROR")
     for tool in (todo_list, todo_add, todo_complete, todo_update):
         server.tool()(tool)
+    from mcp.types import ToolAnnotations
+    for tool in (todo_projects, todo_contexts, todo_project_summary):
+        server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))(tool)
     server.run(transport="stdio")
 
 

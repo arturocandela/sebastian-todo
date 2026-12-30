@@ -30,6 +30,14 @@ todo/.venv/bin/python todo/sebastian.py read-only
 
 El control de lectura és local. El permís delegat de Microsoft permet escriure en la carpeta de l’aplicació. Les operacions MCP són `todo_list`, `todo_add`, `todo_update` i `todo_complete`. Edició i finalització requerixen una línia pendent exacta i única. El servidor no mostra una targeta d’aprovació per a cada canvi de Todo.
 
+### Projectes i contextos (Todo 0.3)
+
+Les consultes `todo_projects` i `todo_contexts` agrupen les etiquetes `+Projecte` i `@Context` de les tasques pendents. Són de només lectura, inclús si el servidor té activada l’escriptura. Consoliden variants de majúscules i Unicode equivalent sense modificar les línies originals. Una tasca amb diversos projectes o contextos compta en cadascun d’ells; també es compten les tasques sense etiqueta. `+Prova` i `+AlgunDia` apareixen en les consultes; no s’han d’interpretar automàticament com a prioritat o disponibilitat.
+
+`todo_project_summary` rep un nom exacte amb o sense el prefix `+`. Retorna el nombre de pendents, prioritats, terminis vençuts i pròxims, plans i estimacions en minuts. Els camps `due:AAAA-MM-DD`, `plan:AAAA-MM-DD` i `est:2h` o `est:30m` invàlids o repetits es marquen; el temps estimat conegut no inclou les tasques sense estimació vàlida. Si no n’hi ha cap, retorna null en lloc de zero. Les dates es comparen en Europe/Madrid. Les consultes admeten `limit` i `offset`; els totals del resum corresponen al conjunt complet. No es creen fitxers de projectes, ni es requerixen permisos OAuth nous.
+
+Per a una instal·lació privada anterior, no substituïsques `sebastian.py` pel fitxer públic. El mantenidor pot generar una còpia amb l’ampliació mitjançant `scripts/patch-todo-projects.py` i copiar `projectes.py` al mateix directori, després de fer una còpia, comprovar que el pedaç és compatible i executar les proves. El script només escriu el resultat en l’eixida estàndard i rebutja versions incompatibles.
+
 ## Google Calendar
 
 **Per a ús exclusivament personal, es recomana [Personal Mode de Google OAuth](https://console.cloud.google.com/auth/overview/personal).** Crea un projecte nou amb el compte que autoritzarà l’aplicació i un client de tipus Desktop app. El mode personal limita l’autorització al compte creador i evita la caducitat especial de set dies de les aplicacions External en proves, sense obligar a verificar la marca. No es pot convertir un projecte External existent a Personal Mode. Consulta la [guia oficial del mode personal](https://support.google.com/cloud/answer/15544987) i la [configuració de públic](https://support.google.com/cloud/answer/15549945).
