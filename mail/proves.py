@@ -1,6 +1,9 @@
 """Offline tests. There are no real accounts, tokens or messages here."""
 import asyncio
 import base64
+from email import policy
+from email.parser import BytesParser
+from types import SimpleNamespace
 import json
 import sys
 import tempfile
@@ -9,12 +12,9 @@ from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import ElicitResult
 
 import mail as m
-
-
-def encoded(s):
-    return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
 
 
 def test():
@@ -22,37 +22,31 @@ def test():
              "isRead": False, "categories": ["Demo"], "body": {"contentType": "html", "content": "<p>Text</p><script>SECRET</script>"},
              "bodyPreview": "NO_RETURN", "attachments": [{"contentBytes": "NO_RETURN"}]}
     with patch.object(m, "api", return_value={"value": [graph], "@odata.nextLink": "never-follow"}) as api:
-        out = m.mail_unread("outlook")
+        out = m.mail_unread()
         assert out["correus"][0]["llegit"] is False and out["mes_resultats"]
         assert "NO_RETURN" not in json.dumps(out) and "SECRET" not in json.dumps(out)
         assert api.call_args.args[1] == "mailFolders/inbox/messages"
         assert "isRead eq false" in api.call_args.args[2]["$filter"]
         assert api.call_count == 1
     with patch.object(m, "api", return_value=graph) as api:
-        out = m.mail_read("outlook", "demo/id")
+        out = m.mail_read("demo/id")
         assert out["cos"] == "Text" and "SECRET" not in json.dumps(out)
         assert api.call_args.args[1] == "messages/demo%2Fid"
     with patch.object(m, "api") as api:
-        assert "error" in m.mail_list("outlook", 21)
-        assert "error" in m.mail_read("gmail", "..")
-        assert "error" in m.mail_search("outlook", '"bad"')
+        assert "error" in m.mail_list(21)
+        assert "error" in m.mail_read("..")
+        assert "error" in m.mail_search('"bad"')
         assert "error" in m.mail_list("bad")
         api.assert_not_called()
-    payload = {"mimeType": "multipart/mixed", "headers": [{"name": "Subject", "value": "Demo"}], "parts": [
-        {"mimeType": "text/plain", "body": {"data": encoded("Bon dia")}},
-        {"mimeType": "text/plain", "filename": "private.txt", "body": {"data": encoded("ATTACHMENT")}},
-        {"mimeType": "text/html", "body": {"data": encoded("<p>Duplicate</p>")}},
-    ]}
-    gmail = {"id": "demo", "labelIds": ["INBOX", "UNREAD"], "payload": payload}
-    with patch.object(m, "api", side_effect=[{"messages": [{"id": "demo"}]}, gmail]) as api:
-        out = m.mail_list("gmail")
-        assert out["correus"][0]["llegit"] is False
-        assert "Bon dia" not in json.dumps(out) and "ATTACHMENT" not in json.dumps(out)
-        assert api.call_args.args[2]["format"] == "metadata"
-    with patch.object(m, "api", return_value=gmail) as api:
-        out = m.mail_read("gmail", "demo")
-        assert out["cos"] == "Bon dia" and not out["truncat"]
-        assert api.call_count == 1
+    with patch.object(m, "HTTP") as http:
+        try:
+            m.request(m.GMAIL, "messages", "demo")
+        except m.Stop:
+            pass
+        else:
+            raise AssertionError("Gmail GET no bloquejat")
+        http.get.assert_not_called()
+    assert m.GOOGLE_SCOPES == ["https://www.googleapis.com/auth/gmail.send"]
     with patch.object(m, "api", return_value={"value": [{"id": "cat", "displayName": "Demo", "color": "preset1"}]}) as api:
         assert m.mail_categories()["categories"][0]["nom"] == "Demo"
         assert api.call_args.args[1] == "outlook/masterCategories"
@@ -62,9 +56,9 @@ def test():
         assert api.call_args.args[1] == "mailFolders/folder/childFolders"
     long = dict(graph, body={"contentType": "text", "content": "x" * (m.MAX_BODY + 1)})
     with patch.object(m, "api", return_value=long):
-        assert m.mail_read("outlook", "demo")["truncat"]
+        assert m.mail_read("demo")["truncat"]
     with patch.object(m, "api", side_effect=RuntimeError("secret test")):
-        assert "secret" not in json.dumps(m.mail_list("outlook"))
+        assert "secret" not in json.dumps(m.mail_list())
     with tempfile.TemporaryDirectory() as tmp:
         with patch.object(m, "ROOT", Path(tmp) / "state"):
             with m.lock():
@@ -72,26 +66,88 @@ def test():
             assert m.read("test.json") == {"x": 1}
             assert (m.ROOT.stat().st_mode & 0o777) == 0o700
             with patch.object(m, "api") as api:
-                assert "error" in m.mail_read("outlook", "\n")
+                assert "error" in m.mail_read("\n")
                 api.assert_not_called()
 
 
+async def test_send():
+    with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), \
+            patch.object(m, "ms_token", return_value="demo-ms") as ms, \
+            patch.object(m, "google_token", return_value="demo-google") as google, \
+            patch.object(m, "send_http") as send:
+        async def elicit(**kw):
+            assert "demo@example.invalid" in kw["message"]
+            assert "Text exact" in kw["message"]
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+        ctx = SimpleNamespace(session=SimpleNamespace(elicit_form=elicit), request_id=1)
+        assert "error" in m.mail_propose_send("demo@example.invalid,other@example.invalid", "Demo", "Text")
+        assert "error" in m.mail_propose_send("demo@example.invalid", "Demo\nBcc: other@example.invalid", "Text")
+        for action in ("decline", "cancel", "accept"):
+            p = m.mail_propose_send("demo@example.invalid", "Demo", "Text exact")
+            assert p["proveidor"] == "outlook" and p["enviat"] is False
+            r = await m.mail_confirm_send(p["codi"], ctx)
+            assert r["enviat"] == (action == "accept")
+            assert "error" in await m.mail_confirm_send(p["codi"], ctx)
+        assert send.call_count == 1 and ms.call_count == 1 and not google.called
+        p = m.mail_propose_send_gmail("demo@example.invalid", "Demo", "Text exact")
+        assert p["proveidor"] == "gmail"
+        r = await m.mail_confirm_send(p["codi"], ctx)
+        assert r["enviat"] is True and send.call_args.args[1] == "demo-google"
+        assert google.call_count == 1 and ms.call_count == 1
+        send.side_effect = TimeoutError
+        p = m.mail_propose_send("demo@example.invalid", "Demo", "Text exact")
+        r = await m.mail_confirm_send(p["codi"], ctx)
+        assert r["enviat"] is None
+        assert "error" in await m.mail_confirm_send(p["codi"], ctx)
+        assert send.call_count == 3
+    for provider, status in (("outlook", 202), ("gmail", 200)):
+        with patch.object(m.HTTP, "post") as post:
+            res = post.return_value.__enter__.return_value
+            res.status_code = status
+            res.json.return_value = {"id": "demo"}
+            p = {"proveidor": provider, "destinatari": "demo@example.invalid", "assumpte": "Demo", "cos": "Text exact"}
+            m.send_http(p, "demo-token")
+            assert post.call_count == 1 and post.call_args.kwargs["allow_redirects"] is False
+            payload = post.call_args.kwargs["json"]
+            if provider == "outlook":
+                assert post.call_args.args[0] == m.GRAPH + "sendMail"
+                assert payload["message"]["toRecipients"][0]["emailAddress"]["address"] == p["destinatari"]
+            else:
+                assert post.call_args.args[0] == m.GMAIL + "messages/send"
+                msg = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(payload["raw"]))
+                assert msg["To"] == p["destinatari"] and msg["Subject"] == "Demo"
+                assert msg.get_content().strip() == "Text exact"
+
+
 async def test_mcp():
-    params = StdioServerParameters(command=sys.executable,
-                                   args=[str(Path(m.__file__).resolve()), "serve"])
-    async with stdio_client(params) as (r, w):
-        async with ClientSession(r, w) as session:
-            await session.initialize()
-            tools = (await session.list_tools()).tools
-            assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS}
-            assert all(t.annotations and t.annotations.readOnlyHint for t in tools)
-            result = await session.call_tool("mail_list", {"proveidor": "outlook", "limit": 0})
-            assert "Límit" in str(result)
+    decisions = iter(("decline", "accept", "cancel"))
+    async def callback(context, params):
+        assert params.requestedSchema == {"type": "object", "properties": {}}
+        action = next(decisions)
+        return ElicitResult(action=action, content={} if action == "accept" else None)
+    with tempfile.TemporaryDirectory() as home:
+        params = StdioServerParameters(command=sys.executable,
+            args=[str(Path(m.__file__).resolve()), "serve"], env={"HOME": home})
+        async with stdio_client(params) as (r, w):
+            async with ClientSession(r, w, elicitation_callback=callback) as session:
+                await session.initialize()
+                tools = (await session.list_tools()).tools
+                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send"}
+                for t in tools:
+                    assert "proveidor" not in t.inputSchema.get("properties", {})
+                    if t.name in {f.__name__ for f in m.TOOLS}:
+                        assert t.annotations.readOnlyHint
+                result = await session.call_tool("mail_list", {"limit": 0})
+                assert "Límit" in str(result)
+                for action in ("decline", "accept", "cancel"):
+                    result = await session.call_tool("mail_confirm_send", {"codi": "PROVA"})
+                    assert json.loads(result.content[0].text) == {"estat": "simulació", "resposta": action, "enviat": False}
 
 
 if __name__ == "__main__":
     import os
     os.umask(0o077)
     test()
+    asyncio.run(test_send())
     asyncio.run(test_mcp())
     print("OK: proves de Mail i MCP sense comptes reals.")
