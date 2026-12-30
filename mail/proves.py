@@ -325,6 +325,102 @@ async def test_structure():
         assert m.STRUCTURE.route({"action": "folder", "parent": {"id": "parent/id", "root": False}}) == "mailFolders/parent%2Fid/childFolders"
 
 
+async def test_preferences():
+    from preferences import FILE
+    import time
+    with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), patch.object(m, "ms_token", return_value="demo"):
+        fs = {x: {"id": x, "displayName": x, "parentFolderId": "msgfolderroot", "isHidden": False}
+              for x in ("msgfolderroot", "inbox", "archive", "other", "deleteditems", "junkemail", "drafts", "outbox", "sentitems")}
+        address = "sender@example.invalid"
+        messages = {x: {"id": x, "subject": "PRIVATE SUBJECT", "parentFolderId": "inbox", "categories": [],
+                        "changeKey": "v1", "isDraft": False, "from": {"emailAddress": {"address": address}}}
+                    for x in ("one", "two", "three", "four", "five", "six")}
+        messages["six"]["from"] = {"emailAddress": {"address": "different@example.invalid"}}
+        messages["two"]["from"] = {"emailAddress": {"address": address.upper()}}
+        known = ["Demo"]
+        def request(base, route, key, params=None):
+            assert base == m.GRAPH
+            if route == "mailFolders/inbox/messages":
+                return {"value": [x.copy() for x in messages.values() if x["parentFolderId"] == "inbox"]}
+            if route.startswith("messages/"):
+                return messages[route.split("/")[1]].copy()
+            if route.startswith("mailFolders/"):
+                if route.split("/")[1] not in fs:
+                    raise m.Stop("Carpeta desconeguda")
+                return fs[route.split("/")[1]].copy()
+            if route == "outlook/masterCategories":
+                return {"value": [{"displayName": x} for x in known]}
+            raise AssertionError(route)
+        def write(key, p):
+            msg = messages[p["before"]["id"]]
+            msg["changeKey"] += "x"
+            if p["action"] == "move":
+                msg["parentFolderId"] = p["target"]["id"]
+            else:
+                msg["categories"] = p["target"]
+            return m.CLASSIFY.message(key, msg["id"])
+        async def elicit(**kw):
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+        ctx = SimpleNamespace(session=SimpleNamespace(elicit_form=elicit), request_id=1)
+        def suggests(mid):
+            rows = m.mail_suggest_classification()["correus"]
+            return next(x["suggeriments_locals"] for x in rows if x["id"] == mid)
+        with patch.object(m, "request", side_effect=request), patch.object(m.CLASSIFY, "write", side_effect=write) as writes:
+            assert m.mail_classification_preferences()["decisions_vigents"] == 0
+            assert suggests("three") == []
+            p = m.mail_propose_move("one", "archive")
+            action = "decline"
+            assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is False
+            assert m.mail_classification_preferences()["decisions_vigents"] == 0
+            action = "accept"
+            p = m.mail_propose_move("one", "archive")
+            assert (await m.mail_confirm_change(p["codi"], ctx))["aprenentatge"] == "registrada"
+            assert suggests("three") == []
+            p = m.mail_propose_move("two", "archive")
+            assert (await m.mail_confirm_change(p["codi"], ctx))["aprenentatge"] == "registrada"
+            assert suggests("three") == [{"accio": "moure", "carpeta": {"id": "archive", "name": "archive"}, "exemples": 2}]
+            assert suggests("six") == []
+            # Two distinct category changes in an approved batch are learned.
+            pairs = [m.mail_propose_categories(mid, ["Demo"])["codi"] for mid in ("one", "two")]
+            lot = m.mail_propose_batch(pairs)
+            assert (await m.mail_confirm_batch(lot["codi"], ctx))["verificats"] == 2
+            assert {"accio": "afegir_categoria", "categoria": "Demo", "exemples": 2} in suggests("three")
+            # Read-only suggestions don't issue writes or create proposals.
+            before = writes.call_count
+            suggests("three")
+            assert writes.call_count == before and not list(m.ROOT.glob("classify-*.json"))
+            # Conflicting paths suppress move suggestions.
+            p = m.mail_propose_move("four", "other")
+            await m.mail_confirm_change(p["codi"], ctx)
+            assert all(x["accio"] != "moure" for x in suggests("three"))
+            # Correction of a category on the same message replaces the earlier vote.
+            p = m.mail_propose_categories("one", retirar=["Demo"])
+            await m.mail_confirm_change(p["codi"], ctx)
+            assert suggests("three") == []
+            assert m.mail_classification_preferences()["decisions_vigents"] == 5
+            raw = (m.ROOT / FILE).read_text()
+            assert address not in raw and "PRIVATE SUBJECT" not in raw and '"one"' not in raw
+            # A failed write is never learned.
+            with patch.object(m.CLASSIFY, "write", side_effect=TimeoutError):
+                p = m.mail_propose_move("five", "archive")
+                assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is None
+            assert m.mail_classification_preferences()["decisions_vigents"] == 5
+            # Learning errors don't change verified outcome.
+            with patch.object(m.PREFERENCES, "record_locked", side_effect=OSError):
+                p = m.mail_propose_categories("five", ["Demo"])
+                r = await m.mail_confirm_change(p["codi"], ctx)
+                assert r["escriptura"] is True and r["aprenentatge"] == "no disponible"
+            with m.lock():
+                state = m.PREFERENCES.state()
+                for e in state["events"]:
+                    e["data"] = time.time() - 181 * 86400
+                m.save(FILE, state)
+            assert m.mail_classification_preferences()["decisions_vigents"] == 0
+            assert suggests("three") == []
+            m.PREFERENCES.reset()
+            assert not (m.ROOT / FILE).exists()
+
+
 async def test_mcp():
     decisions = iter(("decline", "accept", "cancel") * 4)
     async def callback(context, params):
@@ -367,5 +463,6 @@ if __name__ == "__main__":
     asyncio.run(test_classify())
     asyncio.run(test_batch())
     asyncio.run(test_structure())
+    asyncio.run(test_preferences())
     asyncio.run(test_mcp())
     print("OK: proves de Mail i MCP sense comptes reals.")

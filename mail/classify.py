@@ -189,7 +189,12 @@ class Classifier:
                 raise self.b.Stop("Canvi no verificat.")
             entry.update(estat="verificat", after=after)
             self.b.save(hist.name, entry)
-            return {"estat": "verificat", "codi": code, "escriptura": True, "aprovacio_humana": "acceptada", "id": after["id"]}
+            # Learning is optional and cannot turn a verified Outlook write into an uncertain one.
+            try:
+                learning = self.b.PREFERENCES.record_locked(key, entry)
+            except Exception:
+                learning = "no disponible"
+            return {"estat": "verificat", "codi": code, "escriptura": True, "aprovacio_humana": "acceptada", "id": after["id"], "aprenentatge": learning}
         except self.b.SendHTTPError as e:
             return {"estat": "incert", "http": e.status, "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}
         except Exception:

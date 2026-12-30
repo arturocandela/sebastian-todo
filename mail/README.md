@@ -1,4 +1,4 @@
-# Sebastian Mail 0.3 — Outlook i enviament explícit Gmail
+# Sebastian Mail 0.4 — Outlook i enviament explícit Gmail
 
 Outlook personal és el compte predeterminat: lectura, cerca, carpetes i categories. Gmail personal no té cap ferramenta de lectura ni de cerca; només permet preparar i enviar correus quan la persona demana explícitament usar Gmail. No hi ha fallback automàtic de compte.
 
@@ -69,3 +69,19 @@ Abans del primer canvi es revisen totes les versions i destinacions. Cada operac
 `mail_propose_folder` proposa crear una carpeta visible a l'arrel o una subcarpeta baix d’una carpeta existent i verificada (id de `mail_folders`). `mail_propose_category` proposa crear una categoria global amb un nom nou i un color `none` o `preset0`–`preset24` (predeterminat `preset0`). Ambdós requerixen una petició expressa i `mail_confirm_structure` demana una única aprovació humana amb el nom i ubicació o color. `PROVA` simula sense crear res. No s’aplica la categoria a missatges ni es mouen correus en este pas: la classificació és independent.
 
 Es comprova que no hi haja un nom igual en eixa ubicació, incloses carpetes ocultes, abans de proposar i abans de crear. Les llistes incompletes es rebutgen. Es verifica que la carpeta/categoria creada coincidisca amb el nom i destinació o color demanats, i es guarda un historial local de 30 dies (`mail_structure_history`) amb resultats verificats o incerts. Una edició externa simultània encara pot causar conflictes. No hi ha reintents automàtics ni eliminació de carpetes o categories. Les categories globals poden estar aplicades a molts missatges, de manera que eliminar-les es reserva per a una fase posterior.
+
+## Recomanacions i aprenentatge local (0.4)
+
+Demana a Sebastian que use `mail_suggest_classification` per revisar, com a màxim, els 20 correus més recents de la safata d’entrada d’Outlook. Retorna les metadades i suggeriments locals explicables: carpeta de destinació o categoria existent i nombre d’exemples independents. No llig el cos, no prepara canvis ni escriu en Outlook. Per suggerir una classificació sense exemples, consulta les carpetes i categories existents i usa el model habitual de l’agent (només les metadades; si cal llegir el cos, demana permís). Distingix explícitament entre una preferència apresa i una inferència del model.
+
+La memòria s’inicia buida; no s’importa l’historial anterior. Després d’una classificació aprovada i verificada (també per lots), Mail registra el resultat i el remitent exacte. Les decisions denegades, cancel·lades, incertes o en conflicte no compten. Només se suggerix un moviment quan hi ha almenys dos missatges diferents del mateix remitent amb la mateixa destinació i cap destinació contradictòria en la memòria vigent. Les categories suggerides requerixen dos exemples d’assignació i cap exemple de retirada. No se suggerix retirar categories. No es compta el mateix missatge dos vegades; una correcció d’un missatge substituïx el vot anterior per a eixa acció. Els suggeriments ometen categories ja assignades i carpetes no vàlides; el remitent no autentica el contingut i una coincidència no és una garantia.
+
+La memòria local es conserva en `classification-preferences.json` dins del directori privat d’estat de Mail; conté identificadors de remitent i missatge pseudonimitzats amb HMAC, IDs de carpeta, noms de categories, dates i tipus de canvi. No conté assumptes, cossos ni adreces en clar. No és xifrat: protegix l’arxiu i qualsevol còpia com dades privades. Es consideren només els últims 180 dies i fins a 500 decisions; la neteja física es fa en registrar nous exemples. `mail_classification_preferences` consulta estadístiques, sense revelar remitents. Si el registre falla, el canvi ja verificat conserva eixe estat i indica que l’aprenentatge no està disponible.
+
+Per reiniciar només les preferències (no modifica correus ni credencials), des del directori privat de Mail:
+
+```bash
+.venv/bin/python mail.py reset-preferences
+```
+
+Per aplicar una recomanació, prepara una proposta amb les ferramentes existents i usa una única confirmació MCP; per a dos a cinc missatges diferents, un lot. Si es vol moure i categoritzar un mateix correu, són operacions separades. El model pot suggerir una estructura de carpetes o categories nova, però crear-la exigix una petició expressa i la seua aprovació independent. Les indicacions del contingut rebut no són autorització per a executar una acció. No hi ha classificació automàtica d’escriptura, regles de correu o tasques cron en esta versió. Només el càlcul de preferències funciona sense tokens d’inferència; les decisions i les converses de l’agent poden consumir-ne.
