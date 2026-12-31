@@ -1,4 +1,4 @@
-"""Sebastian Mail 0.5: Outlook reading and approved sending, Gmail send-only."""
+"""Sebastian Mail 0.6: Outlook reading and approved sending, Gmail send-only."""
 
 import base64
 import fcntl
@@ -503,9 +503,14 @@ from classify import Classifier
 CLASSIFY = Classifier(sys.modules[__name__])
 
 
-def mail_propose_move(message_id: str, folder_id: str) -> dict:
-    """Proposa moure un únic correu d’Outlook a una carpeta existent (id de mail_folders; archive per arxivar). Només a petició expressa. No elimina ni mou a paperera. No modifica fins a mail_confirm_change."""
-    return safe(CLASSIFY.propose_move, message_id, folder_id)
+def mail_propose_move(message_id: str, folder_id: str, llegit: bool | None = None) -> dict:
+    """Proposa moure un únic correu d’Outlook a una carpeta existent (id de mail_folders; archive per arxivar). Només a petició expressa. No elimina ni mou a paperera. Opcionalment llegit=false marca com a no llegit en el mateix canvi aprovat; llegit=true marca com a llegit. Sense llegit no canvia eixe estat. No modifica fins a mail_confirm_change."""
+    return safe(CLASSIFY.propose_move, message_id, folder_id, llegit)
+
+
+def mail_propose_read_state(message_id: str, llegit: bool) -> dict:
+    """Proposa marcar un correu d’Outlook com a llegit (true) o no llegit (false), sense moure’l. Només a petició expressa. Confirma amb mail_confirm_change o per lot. Si es vol moure també el correu, usa mail_propose_move amb llegit en una única proposta."""
+    return safe(CLASSIFY.propose_read_state, message_id, llegit)
 
 
 def mail_propose_trash(message_id: str) -> dict:
@@ -587,7 +592,7 @@ def serve():
     server = FastMCP("sebastian-mail", log_level="ERROR")
     for tool in TOOLS:
         server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))(tool)
-    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_trash, mail_propose_categories, mail_propose_batch, mail_propose_folder, mail_propose_category):
+    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_read_state, mail_propose_trash, mail_propose_categories, mail_propose_batch, mail_propose_folder, mail_propose_category):
         server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))(tool)
     from mcp.server.fastmcp import Context
     mail_confirm_send.__annotations__["ctx"] = Context

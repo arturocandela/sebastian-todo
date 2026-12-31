@@ -1,4 +1,4 @@
-# Sebastian Mail 0.5 — Outlook i enviament explícit Gmail
+# Sebastian Mail 0.6 — Outlook i enviament explícit Gmail
 
 Outlook personal és el compte predeterminat: lectura, cerca, carpetes i categories. Gmail personal no té cap ferramenta de lectura ni de cerca; només permet preparar i enviar correus quan la persona demana explícitament usar Gmail. No hi ha fallback automàtic de compte.
 
@@ -69,6 +69,12 @@ Abans del primer canvi es revisen totes les versions i destinacions. Cada operac
 `mail_propose_folder` proposa crear una carpeta visible a l'arrel o una subcarpeta baix d’una carpeta existent i verificada (id de `mail_folders`). `mail_propose_category` proposa crear una categoria global amb un nom nou i un color `none` o `preset0`–`preset24` (predeterminat `preset0`). Ambdós requerixen una petició expressa i `mail_confirm_structure` demana una única aprovació humana amb el nom i ubicació o color. `PROVA` simula sense crear res. No s’aplica la categoria a missatges ni es mouen correus en este pas: la classificació és independent.
 
 Es comprova que no hi haja un nom igual en eixa ubicació, incloses carpetes ocultes, abans de proposar i abans de crear. Les llistes incompletes es rebutgen. Es verifica que la carpeta/categoria creada coincidisca amb el nom i destinació o color demanats, i es guarda un historial local de 30 dies (`mail_structure_history`) amb resultats verificats o incerts. Una edició externa simultània encara pot causar conflictes. No hi ha reintents automàtics ni eliminació de carpetes o categories. Les categories globals poden estar aplicades a molts missatges, de manera que eliminar-les es reserva per a una fase posterior.
+
+## Estat de lectura i seguiment (0.6)
+
+`mail_propose_read_state(message_id, llegit)` marca un missatge com a llegit (`true`) o no llegit (`false`) després d’aprovació MCP. `mail_propose_move(message_id, folder_id, llegit=false)` permet moure un missatge a una carpeta de seguiment i marcar-lo com a no llegit en la mateixa proposta, amb una única aprovació. També admet `llegit=true`; si s’omet, no s’envia cap canvi de lectura. Si el correu ja està en la carpeta, usa la proposta d’estat de lectura.
+
+El trasllat i el marcat són dos operacions de Microsoft Graph, no una transacció atòmica. Si falla el marcat després del trasllat, el resultat és incert i cal comprovar la carpeta i l’estat en Outlook; no es repetix automàticament. Es verifiquen els dos canvis abans d’informar d’èxit. També es poden agrupar propostes de missatges diferents en lots de dos a cinc. L’estat de lectura no alimenta l’aprenentatge; el trasllat verificat sí. No es requerixen permisos nous.
 
 ## Paperera d’Outlook (0.5)
 

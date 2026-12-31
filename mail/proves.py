@@ -227,6 +227,75 @@ async def test_classify():
                 assert req.call_args.kwargs["allow_redirects"] is False
 
 
+async def test_read_state():
+    from contextlib import nullcontext
+    with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), patch.object(m, "ms_token", return_value="demo"):
+        msgs = {mid: {"id": mid, "parentFolderId": "inbox", "categories": ["Keep"], "changeKey": "v1",
+                      "subject": "Demo", "isDraft": False, "isRead": True} for mid in ("one", "two", "three")}
+        def request(base, route, key, params=None):
+            if route.startswith("messages/"):
+                return dict(msgs[route.split("/")[1]])
+            if route.startswith("mailFolders/"):
+                fid = route.split("/")[1]
+                return {"id": fid, "displayName": fid, "parentFolderId": "msgfolderroot", "isHidden": False}
+            raise AssertionError(route)
+        calls = []
+        fail_patch = False
+        def http(method, url, **kw):
+            mid = url.removeprefix(m.GRAPH + "messages/").split("/")[0]
+            payload = kw["json"]
+            calls.append((method, mid, payload))
+            if method == "POST":
+                assert url.endswith("/move") and set(payload) == {"destinationId"}
+                msgs[mid]["parentFolderId"] = payload["destinationId"]
+            else:
+                assert method == "PATCH" and set(payload) == {"isRead"}
+                if fail_patch:
+                    raise TimeoutError
+                msgs[mid]["isRead"] = payload["isRead"]
+            msgs[mid]["changeKey"] += "x"
+            return nullcontext(SimpleNamespace(status_code=201 if method == "POST" else 200, json=lambda: {"id": mid}))
+        action = "decline"
+        async def elicit(**kw):
+            assert "no llegit" in kw["message"] or "llegit" in kw["message"]
+            return ElicitResult(action=action, content={} if action == "accept" else None)
+        ctx = SimpleNamespace(session=SimpleNamespace(elicit_form=elicit), request_id=1)
+        with patch.object(m, "request", side_effect=request), patch.object(m.HTTP, "request", side_effect=http), patch.object(m.PREFERENCES, "record_locked", return_value="registrada") as learn:
+            p = m.mail_propose_read_state("one", False)
+            assert p["escriptura"] is False
+            assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is False and not calls
+            action = "accept"
+            p = m.mail_propose_read_state("one", False)
+            r = await m.mail_confirm_change(p["codi"], ctx)
+            assert r["estat"] == "verificat" and msgs["one"]["isRead"] is False
+            learn.assert_not_called()
+            assert "error" in m.mail_propose_read_state("one", False)
+            p = m.mail_propose_read_state("one", True)
+            assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is True
+            assert msgs["one"]["isRead"] is True
+            p = m.mail_propose_move("one", "actionable", False)
+            assert "actionable" in p["proposta"] and "no llegit" in p["proposta"]
+            msgs["one"]["changeKey"] += "edit"
+            assert (await m.mail_confirm_change(p["codi"], ctx))["estat"] == "conflicte"
+            p = m.mail_propose_move("one", "actionable", False)
+            q = m.mail_propose_read_state("two", False)
+            lot = m.mail_propose_batch([p["codi"], q["codi"]])
+            assert (await m.mail_confirm_batch(lot["codi"], ctx))["verificats"] == 2
+            assert msgs["one"]["parentFolderId"] == "actionable" and msgs["one"]["isRead"] is False
+            assert msgs["two"]["isRead"] is False and msgs["two"]["parentFolderId"] == "inbox"
+            assert calls[-3:] == [("POST", "one", {"destinationId": "actionable"}), ("PATCH", "one", {"isRead": False}), ("PATCH", "two", {"isRead": False})]
+            assert learn.call_count == 1
+            p = m.mail_propose_move("three", "actionable", False)
+            fail_patch = True
+            r = await m.mail_confirm_change(p["codi"], ctx)
+            assert r["escriptura"] is None and msgs["three"]["parentFolderId"] == "actionable"
+            assert msgs["three"]["isRead"] is True
+            n = len(calls)
+            await m.mail_confirm_change(p["codi"], ctx)
+            assert len(calls) == n
+            assert m.mail_change_history()["canvis"][0]["estat"] == "incert"
+
+
 async def test_batch():
     with tempfile.TemporaryDirectory() as tmp, patch.object(m, "ROOT", Path(tmp) / "state"), patch.object(m, "ms_token", return_value="demo"):
         messages = {f"m{i}": {"id": f"m{i}", "parentFolderId": "inbox", "categories": [], "changeKey": "v1", "subject": f"Demo {i}", "isDraft": False} for i in range(1, 5)}
@@ -480,7 +549,7 @@ async def test_mcp():
             async with ClientSession(r, w, elicitation_callback=callback) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_trash", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch", "mail_propose_folder", "mail_propose_category", "mail_confirm_structure"}
+                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_read_state", "mail_propose_trash", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch", "mail_propose_folder", "mail_propose_category", "mail_confirm_structure"}
                 for t in tools:
                     assert "proveidor" not in t.inputSchema.get("properties", {})
                     if t.name in {f.__name__ for f in m.TOOLS}:
@@ -507,6 +576,7 @@ if __name__ == "__main__":
     test()
     asyncio.run(test_send())
     asyncio.run(test_classify())
+    asyncio.run(test_read_state())
     asyncio.run(test_batch())
     asyncio.run(test_structure())
     asyncio.run(test_preferences())

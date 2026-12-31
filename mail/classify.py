@@ -16,11 +16,11 @@ class Classifier:
 
     def message(self, key, mid):
         m = self.get(key, "messages/" + self.b.ident(mid),
-                     {"$select": "id,subject,parentFolderId,categories,changeKey,isDraft"})
+                     {"$select": "id,subject,parentFolderId,categories,changeKey,isDraft,isRead"})
         if m.get("isDraft") or not m.get("id") or not m.get("parentFolderId") or not m.get("changeKey"):
             raise self.b.Stop("Missatge no admés o sense versió verificable.")
         return {"id": m["id"], "folder": m["parentFolderId"], "categories": m.get("categories", []),
-                "version": m["changeKey"], "subject": (m.get("subject") or "")[:180]}
+                "version": m["changeKey"], "llegit": m.get("isRead"), "subject": (m.get("subject") or "")[:180]}
 
     def folder(self, key, fid):
         f = self.get(key, "mailFolders/" + self.b.ident(fid),
@@ -93,8 +93,14 @@ class Classifier:
             msg += f"Carpeta actual: {p['source_name']}\nDestinació: {p['target']['name']}"
             if p["action"] == "trash":
                 msg += "\nTrasllat a la paperera, no eliminació permanent."
+        elif p["action"] == "read":
+            msg += f"Carpeta actual: {p['source_name']}"
         else:
             msg += f"Categories actuals: {', '.join(before['categories']) or '(cap)'}\nCategories noves: {', '.join(p['target']) or '(cap)'}"
+        if p["action"] == "read" or "llegit" in p:
+            old = "llegit" if before["llegit"] else "no llegit"
+            new = "llegit" if p["llegit"] else "no llegit"
+            msg += f"\nEstat de lectura: {old} → {new}"
         if len(msg) > 2800:
             raise self.b.Stop("La proposta és massa llarga per a confirmar-la de manera segura.")
         return msg
@@ -113,7 +119,7 @@ class Classifier:
             self.b.save(f.name, p)
         return {"estat": "pendent", "codi": code, "proposta": preview, "escriptura": False}
 
-    def propose_move(self, message_id, folder_id):
+    def propose_move(self, message_id, folder_id, llegit=None):
         key = self.b.ms_token()
         before = self.message(key, message_id)
         # Reversible moves only: both source and destination must be safe.
@@ -122,7 +128,24 @@ class Classifier:
         target = self.destination(key, folder_id, guards)
         if before["folder"] == target["id"]:
             raise self.b.Stop("El correu ja està en eixa carpeta.")
-        return self.make({"action": "move", "before": before, "source_name": source["name"], "target": target})
+        p = {"action": "move", "before": before, "source_name": source["name"], "target": target}
+        if llegit is not None:
+            if type(llegit) is not bool or type(before["llegit"]) is not bool:
+                raise self.b.Stop("Estat de lectura no verificable.")
+            p["llegit"] = llegit
+        return self.make(p)
+
+    def propose_read_state(self, message_id, llegit):
+        key = self.b.ms_token()
+        before = self.message(key, message_id)
+        if type(llegit) is not bool or type(before["llegit"]) is not bool:
+            raise self.b.Stop("Estat de lectura no verificable.")
+        if llegit == before["llegit"]:
+            raise self.b.Stop("El correu ja té eixe estat de lectura.")
+        _, guards = self.trash_folders(key)
+        source = self.destination(key, before["folder"], guards)
+        return self.make({"action": "read", "before": before, "source_name": source["name"],
+                          "target": llegit, "llegit": llegit})
 
     def propose_trash(self, message_id):
         key = self.b.ms_token()
@@ -154,14 +177,26 @@ class Classifier:
         if p["action"] in ("move", "trash"):
             url += "/move"
             method, payload, expected = "POST", {"destinationId": p["target"]["id"]}, 201
-        else:
+        elif p["action"] == "read":
+            method, payload, expected = "PATCH", {"isRead": p["llegit"]}, 200
+        elif p["action"] == "categories":
             method, payload, expected = "PATCH", {"categories": p["target"]}, 200
+        else:
+            raise self.b.Stop("Operació incorrecta.")
         with self.b.HTTP.request(method, url, headers=headers, json=payload, timeout=25,
                                  allow_redirects=False) as r:
             if r.status_code != expected:
                 raise self.b.SendHTTPError(r.status_code, self.b.error_reason(r))
             after_id = r.json()["id"]
-        return self.message(key, after_id)
+        after = self.message(key, after_id)
+        if p["action"] == "move" and "llegit" in p:
+            if after["folder"] != p["target"]["id"] or sorted(after["categories"]) != sorted(p["before"]["categories"]):
+                raise self.b.Stop("Trasllat no verificat.")
+            if type(after["llegit"]) is not bool:
+                raise self.b.Stop("Estat de lectura no verificable.")
+            if after["llegit"] != p["llegit"]:
+                after = self.write(key, {"action": "read", "before": after, "llegit": p["llegit"]})
+        return after
 
     def preflight(self, key, path, p, code):
         if p.get("expires", 0) <= time.time() or not path.exists() or self.b.read(path.name) != p:
@@ -176,6 +211,10 @@ class Classifier:
         elif p["action"] == "trash":
             target, guards = self.trash_folders(key)
             if target != p["target"] or self.destination(key, current["folder"], guards)["name"] != p["source_name"]:
+                return None, {"estat": "carpeta modificada", "escriptura": False}
+        elif p["action"] == "read":
+            _, guards = self.trash_folders(key)
+            if self.destination(key, current["folder"], guards)["name"] != p["source_name"]:
                 return None, {"estat": "carpeta modificada", "escriptura": False}
         elif p["action"] == "categories":
             new = set(p["target"]) - set(current["categories"])
@@ -195,6 +234,8 @@ class Classifier:
         hist = self.path(code, "change")
         entry = {"codi": code, "data": time.time(), "estat": "incert", "action": p["action"],
                  "before": current, "target": p["target"]}
+        if "llegit" in p:
+            entry["llegit"] = p["llegit"]
         self.b.save(hist.name, entry)
         path.unlink()
         fd = os.open(self.b.ROOT, os.O_RDONLY | os.O_DIRECTORY)
@@ -206,15 +247,19 @@ class Classifier:
             after = self.write(key, p)
             if p["action"] in ("move", "trash"):
                 valid = after["folder"] == p["target"]["id"] and sorted(after["categories"]) == sorted(current["categories"])
+            elif p["action"] == "read":
+                valid = after["folder"] == current["folder"] and sorted(after["categories"]) == sorted(current["categories"])
             else:
                 valid = after["folder"] == current["folder"] and sorted(after["categories"]) == sorted(p["target"])
+            if "llegit" in p:
+                valid = valid and after["llegit"] is p["llegit"]
             if not valid:
                 raise self.b.Stop("Canvi no verificat.")
             entry.update(estat="verificat", after=after)
             self.b.save(hist.name, entry)
             # Learning is optional and cannot turn a verified Outlook write into an uncertain one.
             learning = "no registrada"
-            if p["action"] != "trash":
+            if p["action"] in ("move", "categories"):
                 try:
                     learning = self.b.PREFERENCES.record_locked(key, entry)
                 except Exception:
