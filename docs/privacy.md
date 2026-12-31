@@ -15,7 +15,7 @@ El component opcional Sebastian Mail utilitza permisos delegats separats:
 
 | Permís delegat | Finalitat |
 |---|---|
-| Microsoft Graph · `Mail.ReadWrite` | Consultar i classificar correus i crear carpetes d’Outlook; no implementa eliminació. |
+| Microsoft Graph · `Mail.ReadWrite` | Consultar i classificar correus i crear carpetes d’Outlook i traslladar correus a la paperera amb aprovació; no implementa eliminació permanent. |
 | Microsoft Graph · `Mail.Send` | Enviar correus d’Outlook després d'aprovació humana. |
 | Microsoft Graph · `MailboxSettings.ReadWrite` | Consultar i crear categories globals d’Outlook; no implementa eliminació. |
 | Gmail · `gmail.send` | Enviar correus només a petició expressa i amb aprovació humana; no permet lectura de Gmail. |

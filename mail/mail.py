@@ -1,4 +1,4 @@
-"""Sebastian Mail 0.4: Outlook reading and approved sending, Gmail send-only."""
+"""Sebastian Mail 0.5: Outlook reading and approved sending, Gmail send-only."""
 
 import base64
 import fcntl
@@ -508,18 +508,23 @@ def mail_propose_move(message_id: str, folder_id: str) -> dict:
     return safe(CLASSIFY.propose_move, message_id, folder_id)
 
 
+def mail_propose_trash(message_id: str) -> dict:
+    """Proposa enviar un únic correu a la paperera real d’Outlook (Elements eliminats). Només a petició expressa, mai com a decisió automàtica. No esborra permanentment ni buida la paperera. Mostra la proposta i usa mail_confirm_change o mail_confirm_batch per a l’aprovació humana."""
+    return safe(CLASSIFY.propose_trash, message_id)
+
+
 def mail_propose_categories(message_id: str, afegir: list[str] | None = None, retirar: list[str] | None = None) -> dict:
     """Proposa aplicar o retirar categories existents d’un únic correu d’Outlook; conserva les altres. No crea ni elimina categories globals. Requerix mail_confirm_change."""
     return safe(CLASSIFY.propose_categories, message_id, afegir or [], retirar or [])
 
 
 async def mail_confirm_change(codi: str, ctx: Any) -> dict:
-    """Demana aprovació humana MCP d’una proposta de classificació. PROVA simula sense modificar. No demanes aprovació redundant; no reintentes si falla o es denega."""
+    """Demana aprovació humana MCP d’una proposta de classificació o trasllat a la paperera. PROVA simula sense modificar. No demanes aprovació redundant; no reintentes si falla o es denega."""
     return await CLASSIFY.confirm(codi, ctx)
 
 
 def mail_propose_batch(codis: list[str]) -> dict:
-    """Agrupa de 2 a 5 propostes PENDENTS de classificació Outlook (una per correu). Només a petició expressa; no agrupa enviaments ni confirma res. No confirmes els codis individuals: usa mail_confirm_batch amb el codi nou."""
+    """Agrupa de 2 a 5 propostes PENDENTS de classificació o paperera Outlook (una per correu). Només a petició expressa; no agrupa enviaments ni confirma res. No confirmes els codis individuals: usa mail_confirm_batch amb el codi nou."""
     return safe(CLASSIFY.propose_batch, codis)
 
 
@@ -529,7 +534,7 @@ async def mail_confirm_batch(codi: str, ctx: Any) -> dict:
 
 
 def mail_change_history(limit: int = 10) -> dict:
-    """Consulta l’historial local de classificacions d’Outlook, inclosos resultats incerts; no desfà canvis."""
+    """Consulta l’historial local de classificacions i trasllats a la paperera d’Outlook, inclosos resultats incerts; no desfà canvis."""
     return safe(CLASSIFY.history, limit)
 
 
@@ -582,7 +587,7 @@ def serve():
     server = FastMCP("sebastian-mail", log_level="ERROR")
     for tool in TOOLS:
         server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))(tool)
-    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_categories, mail_propose_batch, mail_propose_folder, mail_propose_category):
+    for tool in (mail_propose_send, mail_propose_send_gmail, mail_propose_move, mail_propose_trash, mail_propose_categories, mail_propose_batch, mail_propose_folder, mail_propose_category):
         server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))(tool)
     from mcp.server.fastmcp import Context
     mail_confirm_send.__annotations__["ctx"] = Context
