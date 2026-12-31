@@ -55,6 +55,15 @@ class Classifier:
             f = self.folder(key, f["parentFolderId"])
         raise self.b.Stop("No es pot verificar l’origen de la carpeta de destinació.")
 
+    def trash_folders(self, key):
+        # Resolve the canonical folder, never a user-supplied destination or display name.
+        root = self.folder(key, "msgfolderroot")["id"]
+        trash = self.folder(key, "deleteditems")
+        if trash["id"] == root or trash.get("parentFolderId") != root or trash.get("isHidden"):
+            raise self.b.Stop("Paperera d’Outlook no verificable.")
+        forbidden = {trash["id"], self.folder(key, "drafts")["id"], self.folder(key, "outbox")["id"]}
+        return {"id": trash["id"], "name": "Paperera d’Outlook"}, (root, forbidden)
+
     def category_names(self, key):
         data = self.get(key, "outlook/masterCategories", {"$select": "displayName"})
         if data.get("@odata.nextLink"):
@@ -78,9 +87,12 @@ class Classifier:
 
     def preview(self, p, code):
         before = p["before"]
-        msg = f"MODIFICAR CORREU D’OUTLOOK?\nCodi: {code}\nAssumpte: {before['subject']}\n"
-        if p["action"] == "move":
+        heading = "ENVIAR A LA PAPERERA D’OUTLOOK?" if p["action"] == "trash" else "MODIFICAR CORREU D’OUTLOOK?"
+        msg = f"{heading}\nCodi: {code}\nAssumpte: {before['subject']}\n"
+        if p["action"] in ("move", "trash"):
             msg += f"Carpeta actual: {p['source_name']}\nDestinació: {p['target']['name']}"
+            if p["action"] == "trash":
+                msg += "\nTrasllat a la paperera, no eliminació permanent."
         else:
             msg += f"Categories actuals: {', '.join(before['categories']) or '(cap)'}\nCategories noves: {', '.join(p['target']) or '(cap)'}"
         if len(msg) > 2800:
@@ -112,6 +124,13 @@ class Classifier:
             raise self.b.Stop("El correu ja està en eixa carpeta.")
         return self.make({"action": "move", "before": before, "source_name": source["name"], "target": target})
 
+    def propose_trash(self, message_id):
+        key = self.b.ms_token()
+        before = self.message(key, message_id)
+        target, guards = self.trash_folders(key)
+        source = self.destination(key, before["folder"], guards)
+        return self.make({"action": "trash", "before": before, "source_name": source["name"], "target": target})
+
     def propose_categories(self, message_id, add, remove):
         if not isinstance(add, list) or not isinstance(remove, list) or len(add) + len(remove) > 10:
             raise self.b.Stop("Indica fins a deu categories concretes.")
@@ -132,7 +151,7 @@ class Classifier:
         mid = self.b.ident(p["before"]["id"])
         url = self.b.GRAPH + "messages/" + mid
         headers = {"Authorization": "Bearer " + key, "Prefer": 'IdType="ImmutableId"'}
-        if p["action"] == "move":
+        if p["action"] in ("move", "trash"):
             url += "/move"
             method, payload, expected = "POST", {"destinationId": p["target"]["id"]}, 201
         else:
@@ -153,6 +172,10 @@ class Classifier:
         if p["action"] == "move":
             guards = self.guards(key)
             if self.destination(key, p["target"]["id"], guards) != p["target"] or self.destination(key, current["folder"], guards)["name"] != p["source_name"]:
+                return None, {"estat": "carpeta modificada", "escriptura": False}
+        elif p["action"] == "trash":
+            target, guards = self.trash_folders(key)
+            if target != p["target"] or self.destination(key, current["folder"], guards)["name"] != p["source_name"]:
                 return None, {"estat": "carpeta modificada", "escriptura": False}
         elif p["action"] == "categories":
             new = set(p["target"]) - set(current["categories"])
@@ -181,7 +204,7 @@ class Classifier:
             os.close(fd)
         try:
             after = self.write(key, p)
-            if p["action"] == "move":
+            if p["action"] in ("move", "trash"):
                 valid = after["folder"] == p["target"]["id"] and sorted(after["categories"]) == sorted(current["categories"])
             else:
                 valid = after["folder"] == current["folder"] and sorted(after["categories"]) == sorted(p["target"])
@@ -190,10 +213,12 @@ class Classifier:
             entry.update(estat="verificat", after=after)
             self.b.save(hist.name, entry)
             # Learning is optional and cannot turn a verified Outlook write into an uncertain one.
-            try:
-                learning = self.b.PREFERENCES.record_locked(key, entry)
-            except Exception:
-                learning = "no disponible"
+            learning = "no registrada"
+            if p["action"] != "trash":
+                try:
+                    learning = self.b.PREFERENCES.record_locked(key, entry)
+                except Exception:
+                    learning = "no disponible"
             return {"estat": "verificat", "codi": code, "escriptura": True, "aprovacio_humana": "acceptada", "id": after["id"], "aprenentatge": learning}
         except self.b.SendHTTPError as e:
             return {"estat": "incert", "http": e.status, "escriptura": None, "missatge": "Revisa Outlook abans de repetir."}

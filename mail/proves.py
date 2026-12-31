@@ -152,7 +152,7 @@ async def test_classify():
         def write(key, p):
             calls.append(p["action"])
             msg["changeKey"] += "x"
-            if p["action"] == "move":
+            if p["action"] in ("move", "trash"):
                 msg["parentFolderId"] = p["target"]["id"]
             else:
                 msg["categories"] = p["target"]
@@ -188,14 +188,42 @@ async def test_classify():
                 await m.mail_confirm_change(p["codi"], ctx)
                 assert err.call_count == 1
             assert m.mail_change_history()["canvis"][0]["estat"] == "incert"
-        for action in ("move", "categories"):
-            p = {"action": action, "before": {"id": "msg"}, "target": {"id": "archive"} if action == "move" else ["Keep"]}
+            for action in ("decline", "cancel"):
+                p = m.mail_propose_trash("msg")
+                assert "paperera" in p["proposta"].lower() and p["escriptura"] is False
+                assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is False
+                assert msg["parentFolderId"] == "archive"
+            action = "accept"
+            p = m.mail_propose_trash("msg")
+            msg["changeKey"] += "edit"
+            assert (await m.mail_confirm_change(p["codi"], ctx))["estat"] == "conflicte"
+            p = m.mail_propose_trash("msg")
+            fs["deleteditems"]["id"] = "changed"
+            assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is False
+            fs["deleteditems"]["id"] = "deleteditems"
+            p = m.mail_propose_trash("msg")
+            with patch.object(m.PREFERENCES, "record_locked") as learn:
+                r = await m.mail_confirm_change(p["codi"], ctx)
+                assert r["estat"] == "verificat" and r["escriptura"] is True
+                assert r["aprenentatge"] == "no registrada"
+                learn.assert_not_called()
+            assert msg["parentFolderId"] == "deleteditems" and msg["categories"] == ["Keep", "Demo"]
+            assert m.mail_change_history()["canvis"][0]["action"] == "trash"
+            assert "error" in m.mail_propose_trash("msg")
+            assert (await m.mail_confirm_change(p["codi"], ctx))["escriptura"] is False
+            msg["parentFolderId"] = "trashchild"
+            assert "error" in m.mail_propose_trash("msg")
+        for action in ("move", "trash", "categories"):
+            p = {"action": action, "before": {"id": "msg"}, "target": {"id": "deleteditems" if action == "trash" else "archive"} if action in ("move", "trash") else ["Keep"]}
             with patch.object(m.HTTP, "request") as req, patch.object(m.CLASSIFY, "message", return_value={"id": "msg"}):
                 res = req.return_value.__enter__.return_value
-                res.status_code = 201 if action == "move" else 200
+                res.status_code = 201 if action in ("move", "trash") else 200
                 res.json.return_value = {"id": "msg"}
                 m.CLASSIFY.write("demo", p)
-                assert req.call_args.args[0] == ("POST" if action == "move" else "PATCH")
+                assert req.call_args.args[0] == ("POST" if action in ("move", "trash") else "PATCH")
+                if action == "trash":
+                    assert req.call_args.args[1] == m.GRAPH + "messages/msg/move"
+                    assert req.call_args.kwargs["json"] == {"destinationId": "deleteditems"}
                 assert req.call_args.kwargs["allow_redirects"] is False
 
 
@@ -205,6 +233,9 @@ async def test_batch():
         def request(base, route, key, params=None):
             if route.startswith("messages/"):
                 return dict(messages[route.split("/")[1]])
+            if route.startswith("mailFolders/"):
+                fid = route.split("/")[1]
+                return {"id": fid, "displayName": fid, "parentFolderId": "msgfolderroot", "isHidden": False}
             if route == "outlook/masterCategories":
                 return {"value": [{"displayName": "Demo"}]}
             raise AssertionError(route)
@@ -215,7 +246,10 @@ async def test_batch():
             writes.append(mid)
             if mid == fail:
                 raise TimeoutError
-            messages[mid]["categories"] = p["target"]
+            if p["action"] == "trash":
+                messages[mid]["parentFolderId"] = p["target"]["id"]
+            else:
+                messages[mid]["categories"] = p["target"]
             messages[mid]["changeKey"] += "x"
             return m.CLASSIFY.message(key, mid)
         async def elicit(**kw):
@@ -255,6 +289,18 @@ async def test_batch():
             assert writes == ["m1", "m2", "m1", "m3"] and messages["m4"]["categories"] == []
             assert not m.CLASSIFY.path(codes[2]).exists()
             assert (await m.mail_confirm_batch(b, ctx))["escriptura"] is False
+
+
+            # Mixed batch: explicit trash and classification, one approval.
+            fail = None
+            trash = m.mail_propose_trash("m2")["codi"]
+            category = m.mail_propose_categories("m4", ["Demo"])["codi"]
+            p = m.mail_propose_batch([trash, category])
+            assert "paperera" in p["proposta"].lower()
+            result = await m.mail_confirm_batch(p["codi"], ctx)
+            assert result["verificats"] == 2, result
+            assert messages["m2"]["parentFolderId"] == "deleteditems"
+            assert messages["m4"]["categories"] == ["Demo"]
 
 
 async def test_structure():
@@ -434,7 +480,7 @@ async def test_mcp():
             async with ClientSession(r, w, elicitation_callback=callback) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch", "mail_propose_folder", "mail_propose_category", "mail_confirm_structure"}
+                assert {t.name for t in tools} == {f.__name__ for f in m.TOOLS} | {"mail_propose_send", "mail_propose_send_gmail", "mail_confirm_send", "mail_propose_move", "mail_propose_trash", "mail_propose_categories", "mail_confirm_change", "mail_propose_batch", "mail_confirm_batch", "mail_propose_folder", "mail_propose_category", "mail_confirm_structure"}
                 for t in tools:
                     assert "proveidor" not in t.inputSchema.get("properties", {})
                     if t.name in {f.__name__ for f in m.TOOLS}:
